@@ -2,6 +2,7 @@
 
 namespace App\CalibrationSessions;
 
+use App\Deployment\DeploymentDatabasePolicy;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\Connection;
 
@@ -17,12 +18,21 @@ final class ReadCalibrationSessionHttpConnection
     public function __construct(
         private CalibrationSessionConnection $sessionConnection,
         private Repository $config,
-    ) {}
+        ?DeploymentDatabasePolicy $deploymentPolicy = null,
+    ) {
+        $this->deploymentPolicy = $deploymentPolicy ?? app(DeploymentDatabasePolicy::class);
+    }
+
+    private DeploymentDatabasePolicy $deploymentPolicy;
 
     public function resolve(): Connection
     {
         try {
-            return (new CalibrationHttpConnection($this->sessionConnection, $this->config))->resolve();
+            return (new CalibrationHttpConnection(
+                $this->sessionConnection,
+                $this->config,
+                $this->deploymentPolicy,
+            ))->resolve();
         } catch (CalibrationHttpConnectionException $exception) {
             throw ReadCalibrationSessionHttpException::readsUnavailable();
         }

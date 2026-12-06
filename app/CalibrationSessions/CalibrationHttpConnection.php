@@ -28,11 +28,15 @@ final class CalibrationHttpConnection
      */
     private const DEFAULT_POSTGRES_NAMES = ['pgsql', 'pgsql_staging'];
 
+    private DeploymentDatabasePolicy $deploymentPolicy;
+
     public function __construct(
         private CalibrationSessionConnection $sessionConnection,
         private Repository $config,
-        private ?DeploymentDatabasePolicy $deploymentPolicy = null,
-    ) {}
+        ?DeploymentDatabasePolicy $deploymentPolicy = null,
+    ) {
+        $this->deploymentPolicy = $deploymentPolicy ?? app(DeploymentDatabasePolicy::class);
+    }
 
     public function stagingHttpEnabled(): bool
     {
@@ -49,7 +53,7 @@ final class CalibrationHttpConnection
             return $this->resolveSqliteMemory();
         }
 
-        if ($this->deploymentPolicy?->isEnabled($this->config) === true) {
+        if ($this->deploymentPolicy->isEnabled($this->config)) {
             return $this->resolveAuthorizedDeployment();
         }
 
@@ -136,10 +140,6 @@ final class CalibrationHttpConnection
 
     private function resolveAuthorizedDeployment(): Connection
     {
-        if ($this->deploymentPolicy === null) {
-            throw CalibrationHttpConnectionException::unavailable();
-        }
-
         $this->deploymentPolicy->assertConfigured($this->config);
 
         return $this->sessionConnection->resolveNamed(DeploymentDatabasePolicy::CONNECTION_NAME);
