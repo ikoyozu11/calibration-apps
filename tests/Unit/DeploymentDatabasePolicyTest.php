@@ -1,9 +1,11 @@
 <?php
 
 use App\Deployment\DeploymentDatabaseConfigurationException;
+use App\Deployment\DeploymentDatabaseConnectionFactory;
 use App\Deployment\DeploymentDatabasePolicy;
 use Illuminate\Config\Repository;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Connectors\PostgresConnector;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -47,6 +49,25 @@ it('accepts an explicit validation deployment context', function () {
 
     expect($policy->expectedDatabase(deploymentPolicyConfig()))
         ->toBe(DeploymentDatabasePolicy::VALIDATION_DATABASE);
+});
+
+it('requires deployment boot validation for every production mode and explicit activation', function () {
+    $policy = new DeploymentDatabasePolicy;
+    $config = deploymentPolicyConfig();
+
+    foreach (['read_only', 'partial', 'operational', null] as $mode) {
+        $config->set('calibration.mode', $mode);
+
+        expect($policy->requiresBootValidation($config, true))->toBeTrue();
+    }
+
+    $config->set('deployment.enabled', false);
+
+    expect($policy->requiresBootValidation($config, false))->toBeFalse();
+
+    $config->set('deployment.enabled', true);
+
+    expect($policy->requiresBootValidation($config, false))->toBeTrue();
 });
 
 it('accepts an explicit live deployment context', function () {
@@ -119,6 +140,34 @@ it('rejects a live identity mismatch without fallback', function () {
 
     expect(fn () => $policy->assertConnectionIdentity($connection, deploymentPolicyConfig()))
         ->toThrow(DeploymentDatabaseConfigurationException::class);
+});
+
+it('rejects unauthorized effective connection targets before connector invocation', function () {
+    $policy = new DeploymentDatabasePolicy;
+    $connector = Mockery::mock(PostgresConnector::class);
+    $connector->shouldNotReceive('connect');
+    $factory = new DeploymentDatabaseConnectionFactory($policy, deploymentPolicyConfig(), $connector);
+    $base = [
+        'driver' => 'pgsql',
+        'database' => DeploymentDatabasePolicy::VALIDATION_DATABASE,
+        'host' => DeploymentDatabasePolicy::REQUIRED_HOST,
+        'port' => DeploymentDatabasePolicy::REQUIRED_PORT,
+        'url' => null,
+    ];
+
+    foreach ([
+        ['database' => 'unexpected_database'],
+        ['host' => '10.0.0.10'],
+        ['port' => '5433'],
+        ['url' => 'postgresql://unexpected'],
+        ['read' => ['host' => '10.0.0.10']],
+        ['write' => ['host' => '10.0.0.10']],
+        ['connect_via_database' => 'unexpected_database'],
+        ['connect_via_port' => '5433'],
+    ] as $override) {
+        expect(fn () => $factory->make(array_replace($base, $override), DeploymentDatabasePolicy::CONNECTION_NAME))
+            ->toThrow(DeploymentDatabaseConfigurationException::class);
+    }
 });
 
 it('keeps deployment and staging connection contracts separate', function () {

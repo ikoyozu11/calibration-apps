@@ -27,6 +27,11 @@ final class DeploymentDatabasePolicy
         return $config->get('deployment.enabled') === true;
     }
 
+    public function requiresBootValidation(Repository $config, bool $isProduction): bool
+    {
+        return $isProduction || $this->isEnabled($config);
+    }
+
     public function expectedDatabase(Repository $config): ?string
     {
         return match ($config->get('deployment.context')) {
@@ -42,6 +47,60 @@ final class DeploymentDatabasePolicy
 
         if ($violations !== []) {
             throw new DeploymentDatabaseConfigurationException(implode(' ', $violations));
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $connectionConfig
+     */
+    public function assertEffectiveConnectionConfiguration(
+        Repository $config,
+        array $connectionConfig,
+        string $name,
+    ): void {
+        $this->assertConfigured($config);
+
+        $expectedDatabase = $this->expectedDatabase($config);
+        $violations = [];
+
+        if ($name !== self::CONNECTION_NAME) {
+            $violations[] = 'Effective deployment connection name is invalid.';
+        }
+
+        if (($connectionConfig['driver'] ?? null) !== 'pgsql') {
+            $violations[] = 'Effective deployment connection must use PostgreSQL.';
+        }
+
+        if (($connectionConfig['database'] ?? null) !== $expectedDatabase) {
+            $violations[] = 'Effective deployment database does not match the selected context.';
+        }
+
+        if (($connectionConfig['host'] ?? null) !== self::REQUIRED_HOST) {
+            $violations[] = 'Effective deployment host must be 127.0.0.1.';
+        }
+
+        if ((string) ($connectionConfig['port'] ?? '') !== self::REQUIRED_PORT) {
+            $violations[] = 'Effective deployment port must be 5432.';
+        }
+
+        if (! $this->isBlank($connectionConfig['url'] ?? null)) {
+            $violations[] = 'Effective deployment URL overrides are not permitted.';
+        }
+
+        foreach (['read', 'write'] as $override) {
+            if (array_key_exists($override, $connectionConfig)) {
+                $violations[] = "Effective deployment {$override} host overrides are not permitted.";
+            }
+        }
+
+        foreach (['connect_via_database', 'connect_via_port', 'hostaddr', 'unix_socket', 'dsn'] as $override) {
+            if (array_key_exists($override, $connectionConfig)) {
+                $violations[] = "Effective deployment connection override [{$override}] is not permitted.";
+            }
+        }
+
+        if ($violations !== []) {
+            throw new DeploymentDatabaseConfigurationException(implode(' ', array_unique($violations)));
         }
     }
 
@@ -103,6 +162,12 @@ final class DeploymentDatabasePolicy
 
             if (array_key_exists('read', $connection) || array_key_exists('write', $connection)) {
                 $violations[] = 'Deployment read/write host overrides are not permitted.';
+            }
+
+            foreach (['connect_via_database', 'connect_via_port', 'hostaddr', 'unix_socket', 'dsn'] as $override) {
+                if (array_key_exists($override, $connection)) {
+                    $violations[] = "Deployment connection override [{$override}] is not permitted.";
+                }
             }
         }
 

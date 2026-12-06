@@ -108,8 +108,10 @@ class AppServiceProvider extends ServiceProvider
         $this->configureDefaults();
         $this->configureAuthorizationGates();
 
-        if ($this->app->isProduction() && config('calibration.mode') === 'partial') {
-            $this->app->make(DeploymentDatabasePolicy::class)->assertConfigured($this->app->make('config'));
+        $config = $this->app->make('config');
+        $deploymentPolicy = $this->app->make(DeploymentDatabasePolicy::class);
+        if ($deploymentPolicy->requiresBootValidation($config, $this->app->isProduction())) {
+            $deploymentPolicy->assertConfigured($config);
         }
 
         Livewire::addPersistentMiddleware([
