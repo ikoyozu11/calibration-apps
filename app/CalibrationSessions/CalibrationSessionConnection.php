@@ -3,6 +3,7 @@
 namespace App\CalibrationSessions;
 
 use App\Database\DestructiveCommandGuard;
+use App\Deployment\DeploymentDatabasePolicy;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
@@ -29,6 +30,7 @@ final class CalibrationSessionConnection
     public function __construct(
         private DatabaseManager $db,
         private Repository $config,
+        private ?DeploymentDatabasePolicy $deploymentPolicy = null,
     ) {}
 
     public function resolve(?Connection $connection): Connection
@@ -86,6 +88,16 @@ final class CalibrationSessionConnection
             if ($live !== $this->notificationIntegrationDatabase()) {
                 throw CalibrationSessionConnectionException::identityMismatch();
             }
+
+            return;
+        }
+
+        if ($driver === 'pgsql' && $connection->getName() === DeploymentDatabasePolicy::CONNECTION_NAME) {
+            if ($this->deploymentPolicy === null) {
+                throw CalibrationSessionConnectionException::ambiguous();
+            }
+
+            $this->deploymentPolicy->assertConnectionIdentity($connection, $this->config);
 
             return;
         }
@@ -152,6 +164,16 @@ final class CalibrationSessionConnection
             $this->refuseNamedPostgresqlConfiguration($config);
 
             throw CalibrationSessionConnectionException::unsafeDefault();
+        }
+
+        if ($name === DeploymentDatabasePolicy::CONNECTION_NAME) {
+            if ($this->deploymentPolicy === null) {
+                throw CalibrationSessionConnectionException::ambiguous();
+            }
+
+            $this->deploymentPolicy->assertConfigured($this->config);
+
+            return;
         }
 
         if ($name !== self::STAGING_CONNECTION) {
@@ -240,6 +262,16 @@ final class CalibrationSessionConnection
 
         if (! is_array($connection)) {
             throw CalibrationSessionConnectionException::ambiguous();
+        }
+
+        if ($name === DeploymentDatabasePolicy::CONNECTION_NAME) {
+            if ($this->deploymentPolicy === null) {
+                throw CalibrationSessionConnectionException::ambiguous();
+            }
+
+            $this->deploymentPolicy->assertConfigured($this->config);
+
+            return;
         }
 
         if (DestructiveCommandGuard::connectionIsSqliteMemory($connection)) {

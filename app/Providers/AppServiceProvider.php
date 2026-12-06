@@ -16,6 +16,8 @@ use App\CalibrationSessions\CalibrationHttpConnectionException;
 use App\CalibrationSessions\CalibrationNumberAllocator;
 use App\CalibrationSessions\PostgresCalibrationNumberAllocator;
 use App\Database\DestructiveCommandGuard;
+use App\Deployment\DeploymentDatabaseConnectionFactory;
+use App\Deployment\DeploymentDatabasePolicy;
 use App\Http\Middleware\EnsureApplicationRole;
 use App\Models\User;
 use App\TestColumns\PostgresTestColumnWriter;
@@ -33,6 +35,8 @@ use App\TestColumns\TestTableVersionGuard;
 use App\TestColumns\TestTableVersioning;
 use App\TestColumns\TestTableVersionWriter;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -57,6 +61,15 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(ResolveApplicationRole::class);
         $this->app->singleton(ResolvesLiveDatabaseIdentity::class, LiveDatabaseIdentity::class);
         $this->app->singleton(StagingAuthConnection::class);
+        $this->app->singleton(DeploymentDatabasePolicy::class);
+        $this->app->singleton(DeploymentDatabaseConnectionFactory::class);
+
+        $this->app->make(DatabaseManager::class)->extend(
+            DeploymentDatabasePolicy::CONNECTION_NAME,
+            fn (array $connectionConfig, string $name): Connection => $this->app
+                ->make(DeploymentDatabaseConnectionFactory::class)
+                ->make($connectionConfig, $name),
+        );
 
         $this->app->singleton(TestTableVersioning::class);
 
@@ -95,6 +108,10 @@ class AppServiceProvider extends ServiceProvider
         $this->configureDefaults();
         $this->configureAuthorizationGates();
 
+        if ($this->app->isProduction() && config('calibration.mode') === 'partial') {
+            $this->app->make(DeploymentDatabasePolicy::class)->assertConfigured($this->app->make('config'));
+        }
+
         Livewire::addPersistentMiddleware([
             EnsureApplicationRole::class,
         ]);
@@ -119,6 +136,10 @@ class AppServiceProvider extends ServiceProvider
         $driver = is_array($connection) ? ($connection['driver'] ?? null) : null;
 
         if ($driver === 'pgsql' && CalibrationHttpConnection::STAGING_HTTP_ACTIVATION) {
+            if ($default === DeploymentDatabasePolicy::CONNECTION_NAME) {
+                $this->app->make(DeploymentDatabasePolicy::class)->assertConfigured($config);
+            }
+
             return 'pgsql';
         }
 

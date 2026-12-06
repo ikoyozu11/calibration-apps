@@ -3,6 +3,7 @@
 namespace App\CalibrationSessions;
 
 use App\Database\DestructiveCommandGuard;
+use App\Deployment\DeploymentDatabasePolicy;
 use App\StagingRuntime\StagingRuntimeIsolation;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Database\Connection;
@@ -30,6 +31,7 @@ final class CalibrationHttpConnection
     public function __construct(
         private CalibrationSessionConnection $sessionConnection,
         private Repository $config,
+        private ?DeploymentDatabasePolicy $deploymentPolicy = null,
     ) {}
 
     public function stagingHttpEnabled(): bool
@@ -45,6 +47,10 @@ final class CalibrationHttpConnection
 
         if ($this->sqliteMemoryAvailable()) {
             return $this->resolveSqliteMemory();
+        }
+
+        if ($this->deploymentPolicy?->isEnabled($this->config) === true) {
+            return $this->resolveAuthorizedDeployment();
         }
 
         if ($this->stagingHttpEnabled()) {
@@ -126,5 +132,16 @@ final class CalibrationHttpConnection
         );
 
         return $this->sessionConnection->resolveNamed(CalibrationSessionConnection::STAGING_CONNECTION);
+    }
+
+    private function resolveAuthorizedDeployment(): Connection
+    {
+        if ($this->deploymentPolicy === null) {
+            throw CalibrationHttpConnectionException::unavailable();
+        }
+
+        $this->deploymentPolicy->assertConfigured($this->config);
+
+        return $this->sessionConnection->resolveNamed(DeploymentDatabasePolicy::CONNECTION_NAME);
     }
 }

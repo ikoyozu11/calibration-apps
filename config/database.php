@@ -132,6 +132,26 @@ return [
             'sslmode' => env('DB_SSLMODE', 'prefer'),
         ],
 
+        /*
+         | Explicit VPS deployment connection. The deployment policy validates
+         | its context, database, endpoint, URL settings, and live identity
+         | before this connection can be used by application services.
+         */
+        'pgsql_deployment' => [
+            'driver' => 'pgsql',
+            'url' => null,
+            'host' => env('DEPLOYMENT_DB_HOST', '127.0.0.1'),
+            'port' => env('DEPLOYMENT_DB_PORT', '5432'),
+            'database' => env('DEPLOYMENT_DB_DATABASE', 'instrumentsdesk_release_verify'),
+            'username' => env('DEPLOYMENT_DB_USERNAME'),
+            'password' => env('DEPLOYMENT_DB_PASSWORD'),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('DEPLOYMENT_DB_SSLMODE', 'prefer'),
+        ],
+
         'sqlsrv' => [
             'driver' => 'sqlsrv',
             'url' => env('DB_URL'),
