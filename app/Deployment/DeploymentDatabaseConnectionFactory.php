@@ -22,6 +22,7 @@ final class DeploymentDatabaseConnectionFactory
     {
         $this->policy->assertEffectiveConnectionConfiguration($this->config, $connectionConfig, $name);
 
+        $connectionConfig['name'] = $name;
         $pdo = ($this->connector ?? new PostgresConnector)->connect($connectionConfig);
         $connection = new PostgresConnection(
             $pdo,
@@ -29,7 +30,6 @@ final class DeploymentDatabaseConnectionFactory
             (string) ($connectionConfig['prefix'] ?? ''),
             $connectionConfig,
         );
-        $connection->setName($name);
         $this->policy->assertConnectionIdentity($connection, $this->config);
 
         return $connection;

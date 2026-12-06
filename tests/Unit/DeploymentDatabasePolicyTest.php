@@ -6,6 +6,7 @@ use App\Deployment\DeploymentDatabasePolicy;
 use Illuminate\Config\Repository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Connectors\PostgresConnector;
+use Illuminate\Database\PostgresConnection;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -168,6 +169,60 @@ it('rejects unauthorized effective connection targets before connector invocatio
         expect(fn () => $factory->make(array_replace($base, $override), DeploymentDatabasePolicy::CONNECTION_NAME))
             ->toThrow(DeploymentDatabaseConfigurationException::class);
     }
+});
+
+it('constructs a real Laravel PostgresConnection and verifies its deployment identity', function () {
+    $policy = new DeploymentDatabasePolicy;
+    $statement = Mockery::mock(PDOStatement::class);
+    $statement->shouldReceive('setFetchMode')->once()->andReturnTrue();
+    $statement->shouldReceive('execute')->once()->andReturnTrue();
+    $statement->shouldReceive('fetchAll')->once()->andReturn([
+        (object) ['current_database' => DeploymentDatabasePolicy::VALIDATION_DATABASE],
+    ]);
+    $pdo = Mockery::mock(PDO::class);
+    $pdo->shouldReceive('prepare')->once()->with('select current_database()')->andReturn($statement);
+    $connector = Mockery::mock(PostgresConnector::class);
+    $connector->shouldReceive('connect')->once()->withArgs(function (array $effectiveConfig): bool {
+        return $effectiveConfig['name'] === DeploymentDatabasePolicy::CONNECTION_NAME
+            && $effectiveConfig['database'] === DeploymentDatabasePolicy::VALIDATION_DATABASE;
+    })->andReturn($pdo);
+    $factory = new DeploymentDatabaseConnectionFactory($policy, deploymentPolicyConfig(), $connector);
+
+    $connection = $factory->make([
+        'driver' => 'pgsql',
+        'database' => DeploymentDatabasePolicy::VALIDATION_DATABASE,
+        'host' => DeploymentDatabasePolicy::REQUIRED_HOST,
+        'port' => DeploymentDatabasePolicy::REQUIRED_PORT,
+        'url' => null,
+    ], DeploymentDatabasePolicy::CONNECTION_NAME);
+
+    expect($connection)->toBeInstanceOf(PostgresConnection::class)
+        ->and($connection->getName())->toBe(DeploymentDatabasePolicy::CONNECTION_NAME)
+        ->and($connection->getDriverName())->toBe('pgsql');
+});
+
+it('rejects an incorrect identity from a real Laravel PostgresConnection', function () {
+    $policy = new DeploymentDatabasePolicy;
+    $statement = Mockery::mock(PDOStatement::class);
+    $statement->shouldReceive('setFetchMode')->once()->andReturnTrue();
+    $statement->shouldReceive('execute')->once()->andReturnTrue();
+    $statement->shouldReceive('fetchAll')->once()->andReturn([
+        (object) ['current_database' => 'unexpected_database'],
+    ]);
+    $pdo = Mockery::mock(PDO::class);
+    $pdo->shouldReceive('prepare')->once()->with('select current_database()')->andReturn($statement);
+    $connector = Mockery::mock(PostgresConnector::class);
+    $connector->shouldReceive('connect')->once()->andReturn($pdo);
+    $factory = new DeploymentDatabaseConnectionFactory($policy, deploymentPolicyConfig(), $connector);
+
+    expect(fn () => $factory->make([
+        'driver' => 'pgsql',
+        'database' => DeploymentDatabasePolicy::VALIDATION_DATABASE,
+        'host' => DeploymentDatabasePolicy::REQUIRED_HOST,
+        'port' => DeploymentDatabasePolicy::REQUIRED_PORT,
+        'url' => null,
+    ], DeploymentDatabasePolicy::CONNECTION_NAME))
+        ->toThrow(DeploymentDatabaseConfigurationException::class);
 });
 
 it('keeps deployment and staging connection contracts separate', function () {
