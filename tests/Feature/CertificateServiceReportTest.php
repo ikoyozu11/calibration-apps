@@ -192,6 +192,47 @@ it('uses the TPO customer details for service reports', function (): void {
         ->and($report->customerAddress())->toBe('Sayung Gg. 4, Kecamatan Sayung, Kota Semarang, Jawa Tengah');
 });
 
+it('uses the approved Klaten address only for the TPO and KLATEN combination', function (): void {
+    $calibration = new Calibration;
+    $calibration->snapshot_location_name = ' TPO ';
+    $calibration->snapshot_detail_location_name = '  klaten ';
+    $customer = new Customer;
+    $customer->customer_name = 'PT. BENTOEL PRIMA';
+    $calibration->setRelation('customer', $customer);
+
+    $certificate = new Certificate;
+    $certificate->setRelation('calibration', $calibration);
+
+    $report = new ServiceReport($certificate);
+
+    expect($report->customerName())->toBe('PT. RESTU SEJATI INTI ABADI')
+        ->and($report->customerAddress())->toBe('Site Klaten, Gondang, Desa/Kelurahan Gondang, Kec. Kebonarum, Kab.Klaten, Jawa Tengah');
+});
+
+it('preserves the existing TPO address for other detail locations', function (): void {
+    $calibration = new Calibration;
+    $calibration->snapshot_location_name = 'TPO';
+    $calibration->snapshot_detail_location_name = 'Semarang';
+
+    $certificate = new Certificate;
+    $certificate->setRelation('calibration', $calibration);
+
+    expect((new ServiceReport($certificate))->customerAddress())
+        ->toBe('Sayung Gg. 4, Kecamatan Sayung, Kota Semarang, Jawa Tengah');
+});
+
+it('does not apply the Klaten address when the location is not TPO', function (): void {
+    $calibration = new Calibration;
+    $calibration->snapshot_location_name = 'FMD';
+    $calibration->snapshot_detail_location_name = 'KLATEN';
+
+    $certificate = new Certificate;
+    $certificate->setRelation('calibration', $calibration);
+
+    expect((new ServiceReport($certificate))->customerAddress())
+        ->toBe('Jl. Raya Perusahaan, Karanglo, Singosari, Malang');
+});
+
 it('renders a one-page service report pdf from stored certificate data', function () {
     createServiceReportTestTables();
 

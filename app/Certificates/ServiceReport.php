@@ -263,6 +263,10 @@ class ServiceReport
     {
         $location = $this->normalizedLocation();
 
+        if ($this->isTpoKlatenLocation()) {
+            return 'Site Klaten, Gondang, Desa/Kelurahan Gondang, Kec. Kebonarum, Kab.Klaten, Jawa Tengah';
+        }
+
         if ($this->isTpoLocation()) {
             return 'Sayung Gg. 4, Kecamatan Sayung, Kota Semarang, Jawa Tengah';
         }
@@ -285,6 +289,12 @@ class ServiceReport
         $location = $this->normalizedLocation();
 
         return $location === 'tpo' || str_starts_with($location, 'tpo ');
+    }
+
+    private function isTpoKlatenLocation(): bool
+    {
+        return $this->normalizedLocation() === 'tpo'
+            && $this->normalizedDetailLocation() === 'klaten';
     }
 
     public function instrumentName(): string
@@ -1015,6 +1025,17 @@ class ServiceReport
         }
 
         return strtolower(trim(preg_replace('/\s+/', ' ', $location) ?? ''));
+    }
+
+    private function normalizedDetailLocation(): string
+    {
+        $detailLocation = (string) ($this->certificate->calibration->snapshot_detail_location_name ?? '');
+
+        if (trim($detailLocation) === '') {
+            $detailLocation = $this->detailLocation();
+        }
+
+        return strtolower(trim(preg_replace('/\s+/', ' ', $detailLocation) ?? ''));
     }
 
     private function displayValue(mixed $value): string

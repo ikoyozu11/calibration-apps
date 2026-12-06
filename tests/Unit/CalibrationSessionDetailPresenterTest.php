@@ -440,6 +440,7 @@ it('presents a vendor snapshot and document metadata without storage paths', fun
         ->and($documents)->toHaveCount(2)
         ->and($documents[0]['filename'])->toBe('first.pdf')
         ->and($documents[0]['status'])->toBe('Replaced')
+        ->and($documents[0]['uploaded_at'])->toBe('22 Oct 2026, 17:00 WIB')
         ->and($documents[1]['filename'])->toBe('second.pdf')
         ->and($documents[1]['status'])->toBe('Active')
         ->and(json_encode($documents))->not->toContain('secret-uuid')

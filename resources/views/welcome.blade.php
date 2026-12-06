@@ -1,14 +1,20 @@
+@php
+    $applicationName = trim((string) config('app.name', ''));
+
+    if ($applicationName === '' || strcasecmp($applicationName, 'Laravel') === 0) {
+        $applicationName = 'Instruments Desk';
+    }
+@endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
 
-        <title>{{ __('Welcome') }} - {{ config('app.name', 'Laravel') }}</title>
+        <title>Home | {{ $applicationName }}</title>
 
-        <link rel="icon" href="/favicon.ico" sizes="any">
-        <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+        <link rel="icon" href="{{ asset('images/icon/instruments-desk-logo-icon.svg') }}?v=2" type="image/svg+xml">
+        <meta name="theme-color" content="#142e4c">
 
         @fonts
 

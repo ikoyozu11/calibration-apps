@@ -110,5 +110,6 @@ it('still requires values for required columns', function () {
         new Collection([$scope]),
         new Collection,
         new Collection,
+        true,
     ]))->toThrow(CompleteCalibrationSessionException::class);
 });

@@ -35,6 +35,8 @@ function sessionCompleteConnection(): Connection
             calibration_number VARCHAR(50) NULL,
             calibration_date TEXT NULL,
             calibration_due TEXT NULL,
+            external_vendor_name TEXT NULL,
+            resume TEXT NULL,
             calibration_method VARCHAR(20) NULL,
             calibration_result TEXT NULL,
             session_status VARCHAR(20) NOT NULL,
@@ -264,6 +266,8 @@ function seedSessionComplete(Connection $connection, array $overrides = []): voi
         'calibration_number' => 'CAL.VT0040/10/26',
         'calibration_date' => null,
         'calibration_due' => null,
+        'external_vendor_name' => 'Acme Labs',
+        'resume' => 'Instrument is suitable for use.',
         'calibration_method' => Calibration::METHOD_EXTERNAL,
         'calibration_result' => null,
         'session_status' => Calibration::STATUS_IN_PROGRESS,
@@ -452,6 +456,19 @@ function seedSessionCompleteInternal(
     ]);
     seedSessionCompleteRequirements($connection, $modes, $confirmEnvironment);
 
+    $connection->table('calibration_standard_usage')->insert([
+        'calibration_standard_usage_id' => 1,
+        'calibration_id' => 40,
+        'standard_instrument_id' => 501,
+        'usage_order' => 1,
+        'standard_range' => null,
+        'standard_unit' => null,
+    ]);
+    $connection->table('calibration_activity')->insert([
+        'calibration_activity_id' => 1,
+        'calibration_id' => 40,
+    ]);
+
     if ($withRoomEnvironment) {
         seedSessionCompleteRoomEnvironment($connection);
     }
@@ -593,6 +610,18 @@ it('rejects an external session unless exactly one pdf is active', function (int
     'two' => 2,
 ]);
 
+it('requires an external vendor and resume before completion', function (string $field, string $message) {
+    $connection = sessionCompleteConnection();
+    seedSessionComplete($connection, [$field => null]);
+    seedSessionCompleteDocument($connection);
+
+    expect(fn () => sessionCompleteService()->complete(40, '2026-10-22', '2026-10-23', $connection))
+        ->toThrow(CompleteCalibrationSessionException::class, $message);
+})->with([
+    'vendor' => ['external_vendor_name', 'A meaningful external calibration vendor is required before complete.'],
+    'resume' => ['resume', 'A meaningful external calibration resume is required before complete.'],
+]);
+
 it('completes an internal session when every category is optional and nothing is pinned', function () {
     $connection = sessionCompleteConnection();
     seedSessionCompleteInternal($connection);
@@ -613,8 +642,8 @@ it('completes an internal session when every category is optional and nothing is
     $after = (array) $connection->table('calibration')->where('calibration_id', 40)->first();
 
     sessionCompleteExpectOnlyCompletionColumns($before, $after, '2026-10-22', '2027-10-22');
-    expect($connection->table('calibration_standard_usage')->count())->toBe(0)
-        ->and($connection->table('calibration_activity')->count())->toBe(0)
+    expect($connection->table('calibration_standard_usage')->count())->toBe(1)
+        ->and($connection->table('calibration_activity')->count())->toBe(1)
         ->and($connection->table('calibration_scope')->count())->toBe(0)
         ->and($connection->table('certificate')->count())->toBe(1)
         ->and($connection->table('certificate')->value('certificate_number'))->toMatch('/^SR\.VT001\/\d{2}\/\d{2}$/')
@@ -718,6 +747,7 @@ it('completes when a routine requirement snapshot is unresolved or has an unsupp
 it('rejects required standards when no rows exist', function () {
     $connection = sessionCompleteConnection();
     seedSessionCompleteInternal($connection, ['standards' => 'required']);
+    $connection->table('calibration_standard_usage')->delete();
 
     expect(fn () => sessionCompleteService()->complete(40, '2026-10-22', '2027-10-22', $connection))
         ->toThrow(CompleteCalibrationSessionException::class, 'Required standards need at least one standard.');
@@ -726,13 +756,15 @@ it('rejects required standards when no rows exist', function () {
         ->and($connection->table('calibration_standard_usage')->count())->toBe(0);
 });
 
-it('completes an internal session with no activity rows', function (string|array $activityMode) {
+it('requires an activity row for internal completion', function (string|array $activityMode) {
     $connection = sessionCompleteConnection();
     seedSessionCompleteInternal($connection, ['activity' => $activityMode]);
+    $connection->table('calibration_activity')->delete();
 
-    sessionCompleteService()->complete(40, '2026-10-22', '2027-10-22', $connection);
+    expect(fn () => sessionCompleteService()->complete(40, '2026-10-22', '2027-10-22', $connection))
+        ->toThrow(CompleteCalibrationSessionException::class, 'Required calibration activity needs at least one activity.');
 
-    expect($connection->table('calibration')->where('calibration_id', 40)->value('session_status'))->toBe(Calibration::STATUS_COMPLETED)
+    expect($connection->table('calibration')->where('calibration_id', 40)->value('session_status'))->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and($connection->table('calibration_activity')->count())->toBe(0)
         ->and($connection->table('calibration_requirement_snapshot')->where('requirement_category', 'activity')->value('frozen_mode'))->toBe(is_array($activityMode) ? $activityMode['frozen'] : $activityMode);
 })->with([

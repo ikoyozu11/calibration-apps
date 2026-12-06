@@ -89,6 +89,7 @@ new class extends Component
 
 <div
     class="px-4 py-8 sm:px-6 lg:px-10"
+    data-instrument-standards-page
     data-component-id="{{ $this->getId() }}"
     x-data="{
         addingStandard: $wire.entangle('addingStandard'),
@@ -109,16 +110,32 @@ new class extends Component
         });
     })"
 >
-    <div class="mx-auto flex max-w-6xl flex-col gap-8">
-        <header>
-            <a href="{{ route('instruments.types.show', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-secondary w-fit gap-2 shadow-[0_10px_18px_-14px_rgb(22_49_114/0.9)]">
+    @php($assignedStandards = $this->assignedStandards())
+
+    <div class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
+        <div>
+            <a href="{{ route('instruments.types.show', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-outline w-fit gap-2">
                 <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M15 6 9 12l6 6" />
                 </svg>
                 Back to instrument detail
             </a>
-            <h1 class="mt-4 text-2xl font-semibold tracking-tight text-navy">Manage Standards</h1>
-            <p class="mt-1 text-sm text-muted">{{ $this->currentInstrument()->instrument_name }} · {{ $this->currentInstrumentType()->type_name }}</p>
+        </div>
+
+        <header data-instrument-standards-header class="overflow-hidden rounded-2xl bg-gradient-to-br from-[#14263F] via-[#1D4E73] to-[#365F83] px-5 py-6 text-white shadow-[0_18px_36px_-24px_rgb(20_38_63/0.85)] sm:px-8 sm:py-7">
+            <p class="text-xs font-semibold uppercase tracking-[0.2em] text-blue-100/75">Instrument Standards</p>
+            <h1 class="mt-2 break-words text-2xl font-semibold tracking-tight sm:text-3xl">Manage Standards</h1>
+            <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-blue-100/85" aria-label="Instrument metadata">
+                @if (filled($this->currentInstrument()->instrument_name))
+                    <span class="min-w-0 break-words">{{ $this->currentInstrument()->instrument_name }}</span>
+                @endif
+                @if (filled($this->currentInstrument()->instrument_name) && filled($this->currentInstrumentType()->type_name))
+                    <span class="text-blue-200/70" aria-hidden="true">·</span>
+                @endif
+                @if (filled($this->currentInstrumentType()->type_name))
+                    <span class="min-w-0 break-words">{{ $this->currentInstrumentType()->type_name }}</span>
+                @endif
+            </div>
         </header>
 
         @if ($status)
@@ -128,17 +145,18 @@ new class extends Component
             <p class="ui-error">{{ $message }}</p>
         @enderror
 
-        <section class="overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-[0_16px_32px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="assigned-standards-heading">
-            <div class="px-5 py-4">
+        <section data-instrument-standards-panel class="ui-card min-w-0 overflow-hidden" aria-labelledby="assigned-standards-heading">
+            <div class="flex flex-col gap-2 border-b border-line/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <h2 id="assigned-standards-heading" class="text-base font-semibold tracking-tight text-navy">Assigned Standards</h2>
+                <span class="text-sm text-muted">{{ $assignedStandards->count() }} {{ $assignedStandards->count() === 1 ? 'standard' : 'standards' }} assigned</span>
             </div>
 
-            @if ($this->assignedStandards()->isEmpty())
+            @if ($assignedStandards->isEmpty())
                 <p class="px-5 py-8 text-sm text-navy/70">No standards assigned.</p>
             @else
                 <div class="overflow-x-auto">
-                    <table class="ui-table">
-                        <thead class="bg-navy text-xs font-medium text-white">
+                    <table class="management-table w-full min-w-[760px]">
+                        <thead>
                             <tr>
                                 <th scope="col" class="px-5 py-3 font-medium">No.</th>
                                 <th scope="col" class="px-5 py-3 font-medium">Standard ID</th>
@@ -150,9 +168,9 @@ new class extends Component
                                 @endcan
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-white/70">
-                            @foreach ($this->assignedStandards() as $assignment)
-                                <tr wire:key="assigned-standard-{{ $assignment->instrument_type_standard_assignment_id }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec]">
+                        <tbody>
+                            @foreach ($assignedStandards as $assignment)
+                                <tr wire:key="assigned-standard-{{ $assignment->instrument_type_standard_assignment_id }}">
                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ $assignment->assignment_order }}</td>
                                     <td class="px-5 py-3.5 text-navy">{{ filled($assignment->standardCode()) ? $assignment->standardCode() : '—' }}</td>
                                     <td class="px-5 py-3.5 font-medium text-navy">{{ filled($assignment->instrumentName()) ? $assignment->instrumentName() : '—' }}</td>
@@ -170,7 +188,7 @@ new class extends Component
                                                 assignmentId: Number($el.dataset.assignmentId),
                                                 standardName: $el.dataset.standardName,
                                             })"
-                                            class="btn-delete"
+                                            class="management-action management-action-danger gap-2"
                                         >
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="m18.84 12.25 1.71-1.71a5 5 0 0 0-7.07-7.07l-1.71 1.71M5.16 11.75l-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71M8 12h8" />
@@ -187,40 +205,47 @@ new class extends Component
             @endif
         </section>
 
-        <section class="overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-[0_16px_32px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="assign-standard-heading">
-            <div class="px-5 py-4">
-                <h2 id="assign-standard-heading" class="text-base font-semibold tracking-tight text-navy">Assign Standard</h2>
-                <p class="mt-1 text-sm text-muted">Search the Standard(s) Used master by name, type / specification, or serial number.</p>
-            </div>
-
-            <div class="flex flex-col gap-5 px-5 pb-5">
-                <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
-                    <div class="flex-1">
-                        <label for="standard-search" class="ui-label">Search</label>
-                        <input id="standard-search" type="search" wire:model.live.debounce.300ms="search" maxlength="100" class="ui-input" placeholder="Name, type / specification, or serial">
-                    </div>
-                    @can('masterdata.manage')
+        <section data-instrument-standards-panel class="ui-card min-w-0 overflow-hidden" aria-labelledby="assign-standard-heading">
+            <div class="flex flex-col gap-3 border-b border-line/80 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                    <h2 id="assign-standard-heading" class="text-base font-semibold tracking-tight text-navy">Assign Standard</h2>
+                    <p class="mt-1 text-sm text-muted">Search the Standard(s) Used master by name, type / specification, or serial number.</p>
+                </div>
+                @can('masterdata.manage')
                     <button
                         type="button"
                         x-ref="addStandardButton"
                         x-on:click="addingStandard = true"
                         wire:click="startAddingStandard"
-                        class="btn-add"
+                        class="ui-button-export w-fit shrink-0 gap-2"
                     >
                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                             <path stroke-linecap="round" d="M12 5v14M5 12h14" />
                         </svg>
                         <span>Add New Standard</span>
                     </button>
-                    @endcan
-                </div>
+                @endcan
+            </div>
 
-                @if ($this->candidates()->isEmpty())
-                    <p class="py-4 text-sm text-navy/70">No matching standards found. Add a new standard if it is not in the master list.</p>
-                @else
-                    <div class="overflow-x-auto">
-                        <table class="ui-table">
-                            <thead class="bg-navy text-xs font-medium text-white">
+            <div class="px-5 pb-4 pt-4">
+                <div class="max-w-2xl">
+                    <label for="standard-search" class="ui-label mb-1.5">Search</label>
+                    <div class="relative">
+                        <svg class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                            <circle cx="11" cy="11" r="6.5" />
+                            <path stroke-linecap="round" d="m16 16 4.5 4.5" />
+                        </svg>
+                        <input id="standard-search" type="search" wire:model.live.debounce.300ms="search" maxlength="100" class="ui-input pl-9" placeholder="Name, type / specification, or serial">
+                    </div>
+                </div>
+            </div>
+
+            @if ($this->candidates()->isEmpty())
+                <p class="px-5 pb-5 pt-1 text-sm text-navy/70">No matching standards found. Add a new standard if it is not in the master list.</p>
+            @else
+                <div class="overflow-x-auto">
+                        <table class="management-table w-full min-w-[720px]">
+                            <thead>
                                 <tr>
                                     <th scope="col" class="px-5 py-3 font-medium">Standard ID</th>
                                     <th scope="col" class="px-5 py-3 font-medium">Instrument Name</th>
@@ -231,16 +256,16 @@ new class extends Component
                                 @endcan
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-white/70">
+                            <tbody>
                                 @foreach ($this->candidates() as $candidate)
-                                    <tr wire:key="standard-candidate-{{ $candidate->standard_id }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec]">
+                                    <tr wire:key="standard-candidate-{{ $candidate->standard_id }}">
                                         <td class="px-5 py-3.5 text-navy">{{ $candidate->standard_code }}</td>
                                         <td class="px-5 py-3.5 font-medium text-navy">{{ $candidate->instrument_name }}</td>
                                         <td class="px-5 py-3.5 text-navy">{{ filled($candidate->type_specification) ? $candidate->type_specification : '—' }}</td>
                                         <td class="px-5 py-3.5 text-navy">{{ filled($candidate->serial_number) ? $candidate->serial_number : '—' }}</td>
                                         @can('masterdata.manage')
                                         <td class="px-5 py-3.5">
-                                            <button type="button" wire:click="selectCandidate({{ $candidate->standard_id }})" wire:loading.attr="disabled" wire:target="selectCandidate" class="btn-select">
+                                            <button type="button" wire:click="selectCandidate({{ $candidate->standard_id }})" wire:loading.attr="disabled" wire:target="selectCandidate" class="management-action management-action-edit gap-2">
                                                 <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                     <path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6" />
                                                 </svg>
@@ -252,12 +277,9 @@ new class extends Component
                                 @endforeach
                             </tbody>
                         </table>
-                    </div>
-                    <div>
-                        {{ $this->candidates()->links() }}
-                    </div>
-                @endif
-            </div>
+                </div>
+                {{ $this->candidates()->links('vendor.pagination.management-tailwind') }}
+            @endif
         </section>
     </div>
 
@@ -265,39 +287,39 @@ new class extends Component
         x-show="addingStandard"
         x-cloak
         x-on:click.self="requestCloseStandardModal()"
-        x-transition:enter="transition-opacity ease-out duration-[200ms] motion-reduce:duration-0"
+        x-transition:enter="transition ease-out duration-200"
         x-transition:enter-start="opacity-0"
         x-transition:enter-end="opacity-100"
-        x-transition:leave="transition-opacity ease-in duration-[180ms] motion-reduce:duration-0"
+        x-transition:leave="transition ease-in duration-[160ms]"
         x-transition:leave-start="opacity-100"
         x-transition:leave-end="opacity-0"
-        class="fixed inset-0 z-50 overflow-y-auto bg-navy/35 p-4 sm:p-8"
+        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 sm:items-center motion-reduce:transition-none"
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-standard-modal-title"
         aria-describedby="add-standard-modal-subtitle"
     >
         <div
-            x-transition:enter="transition ease-out duration-[200ms] motion-reduce:duration-0"
-            x-transition:enter-start="scale-[0.96] opacity-0"
-            x-transition:enter-end="scale-100 opacity-100"
-            x-transition:leave="transition ease-in duration-[180ms] motion-reduce:duration-0"
-            x-transition:leave-start="scale-100 opacity-100"
-            x-transition:leave-end="scale-[0.96] opacity-0"
-            class="mx-auto flex max-h-[calc(100vh-4rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-brand/20 bg-brand-soft shadow-2xl"
+            x-transition:enter="transition ease-out duration-[220ms]"
+            x-transition:enter-start="translate-y-2 opacity-0"
+            x-transition:enter-end="translate-y-0 opacity-100"
+            x-transition:leave="transition ease-in duration-[160ms]"
+            x-transition:leave-start="translate-y-0 opacity-100"
+            x-transition:leave-end="translate-y-2 opacity-0"
+            class="mx-auto flex max-h-[calc(100vh-4rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_rgba(15,39,64,0.16)]"
         >
-            <x-modal-header icon="plus">
+            <x-modal-header icon="plus" variant="light">
                 <x-slot:title>
                     <h2 id="add-standard-modal-title" class="text-base font-semibold">Add New Standard</h2>
                 </x-slot:title>
                 <x-slot:subtitle>
-                    <p id="add-standard-modal-subtitle" class="mt-1 text-sm text-brand-soft">Create a new standard in the Standard Master.</p>
+                    <p id="add-standard-modal-subtitle" class="mt-1 text-sm text-muted">Create a new standard in the Standard Master.</p>
                 </x-slot:subtitle>
                 <x-slot:close>
                     <button
                         type="button"
                         x-on:click="requestCloseStandardModal()"
-                        class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white"
+                        class="grid size-9 shrink-0 place-items-center rounded-lg text-xl leading-none text-muted transition hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-reduce:transition-none"
                         aria-label="Close Add New Standard modal"
                     >&times;</button>
                 </x-slot:close>
@@ -330,12 +352,12 @@ new class extends Component
                         </div>
                     </div>
 
-                    <div class="mt-1 flex flex-wrap gap-2 border-t border-brand/20 pt-4">
-                        <button type="submit" class="ui-button-primary" wire:loading.attr="disabled" wire:target="prepareNewStandardCreation,createStandard">
+                    <div class="-mx-5 -mb-5 mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-line/80 bg-white px-5 py-4">
+                        <button type="button" x-on:click="requestCloseStandardModal()" class="ui-button-secondary" wire:loading.attr="disabled">Cancel</button>
+                        <button type="submit" class="ui-button-export" wire:loading.attr="disabled" wire:target="prepareNewStandardCreation,createStandard">
                             <span wire:loading.remove wire:target="prepareNewStandardCreation,createStandard">Save Standard</span>
                             <span wire:loading wire:target="prepareNewStandardCreation,createStandard">Saving...</span>
                         </button>
-                        <button type="button" x-on:click="requestCloseStandardModal()" class="ui-button-secondary" wire:loading.attr="disabled">Cancel</button>
                     </div>
                 </form>
             </div>

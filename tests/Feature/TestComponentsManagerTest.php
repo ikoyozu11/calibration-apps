@@ -6,7 +6,9 @@ use App\TestColumns\SqliteTestColumnWriter;
 use App\TestColumns\SqliteTestPointValueWriter;
 use App\TestColumns\TestColumnWriteException;
 use App\TestColumns\TestColumnWriter;
+use App\TestColumns\TestPointValueWriteException;
 use App\TestColumns\TestPointValueWriter;
+use App\TestColumns\TestTableVersionWriter;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -741,6 +743,148 @@ it('adds a row and saves template values without writing engineer cells', functi
     ]);
 });
 
+it('does not persist a row while opening the add form or changing local values', function () {
+    createInstrumentDetailTestTables();
+    insertDynamicRowFixture();
+
+    $component = Livewire::test('pages::instruments.test-components', [
+        'instrument' => 3,
+        'instrumentType' => 31,
+    ])
+        ->call('startAddingRow', 1)
+        ->assertSet('addingTestRow', true)
+        ->assertSet('editingRowProfileId', 1)
+        ->assertSet('editingPointId', null)
+        ->set('templateValues.1', '10.5')
+        ->set('templateValues.2', 'local-note');
+
+    expect(DB::table('test_point')->count())->toBe(0)
+        ->and(DB::table('test_point_value')->count())->toBe(0)
+        ->and($component->get('templateValues'))->toMatchArray([
+            '1' => '10.5',
+            '2' => 'local-note',
+        ]);
+
+    $component
+        ->call('startAddingRow', 1)
+        ->call('cancelEditingRow')
+        ->assertSet('addingTestRow', false);
+
+    expect(DB::table('test_point')->count())->toBe(0)
+        ->and(DB::table('test_point_value')->count())->toBe(0);
+});
+
+it('rejects invalid new row values without creating partial records', function () {
+    createInstrumentDetailTestTables();
+    insertDynamicRowFixture();
+
+    Livewire::test('pages::instruments.test-components', [
+        'instrument' => 3,
+        'instrumentType' => 31,
+    ])
+        ->call('startAddingRow', 1)
+        ->set('templateValues.1', 'not-a-number')
+        ->set('templateValues.2', 'keep-local')
+        ->call('saveTestRow')
+        ->assertHasErrors(['templateValues.1'])
+        ->assertSet('addingTestRow', true)
+        ->assertSet('editingPointId', null)
+        ->assertSet('templateValues.2', 'keep-local');
+
+    expect(DB::table('test_point')->count())->toBe(0)
+        ->and(DB::table('test_point_value')->count())->toBe(0);
+});
+
+it('rolls back a new row when template value persistence fails', function () {
+    createInstrumentDetailTestTables();
+    insertDynamicRowFixture();
+
+    app()->instance(TestPointValueWriter::class, new class implements TestPointValueWriter
+    {
+        public function upsert(
+            int $profileId,
+            int $pointId,
+            int $columnId,
+            ?string $numericValue,
+            ?string $textValue,
+            ?string $unit = null,
+        ): void {
+            throw new TestPointValueWriteException('The test value could not be saved.', 'templateValues.1');
+        }
+
+        public function delete(int $profileId, int $pointId, int $columnId): void {}
+    });
+
+    Livewire::test('pages::instruments.test-components', [
+        'instrument' => 3,
+        'instrumentType' => 31,
+    ])
+        ->call('startAddingRow', 1)
+        ->set('templateValues.1', '10.5')
+        ->call('saveTestRow')
+        ->assertHasErrors(['templateValues.1'])
+        ->assertSet('addingTestRow', true)
+        ->assertSet('editingPointId', null);
+
+    expect(DB::table('test_point')->count())->toBe(0)
+        ->and(DB::table('test_point_value')->count())->toBe(0);
+});
+
+it('rejects saving a new row after its draft becomes published', function () {
+    createInstrumentDetailTestTables();
+    insertActiveVersionTestTable();
+
+    $draftId = app(TestTableVersionWriter::class)->fork(11);
+    $pointCountBeforeSave = DB::table('test_point')->where('test_profile_id', 1)->count();
+    $valueCountBeforeSave = DB::table('test_point_value')->where('test_profile_id', 1)->count();
+
+    $component = Livewire::test('pages::instruments.test-components', [
+        'instrument' => 3,
+        'instrumentType' => 31,
+    ])
+        ->call('startAddingRow', 1);
+
+    app(TestTableVersionWriter::class)->publish(1);
+
+    $component
+        ->call('saveTestRow')
+        ->assertHasErrors(['testTable'])
+        ->assertNotDispatched('instruments-desk-notification')
+        ->assertSet('addingTestRow', true)
+        ->assertSet('editingPointId', null);
+
+    expect(DB::table('test_point')->where('test_profile_id', 1)->count())->toBe($pointCountBeforeSave)
+        ->and(DB::table('test_point_value')->where('test_profile_id', 1)->count())->toBe($valueCountBeforeSave);
+});
+
+it('does not create another row when save is invoked again after completion', function () {
+    createInstrumentDetailTestTables();
+    insertDynamicRowFixture();
+
+    $component = Livewire::test('pages::instruments.test-components', [
+        'instrument' => 3,
+        'instrumentType' => 31,
+    ])
+        ->call('startAddingRow', 1)
+        ->set('templateValues.1', '10.5')
+        ->call('saveTestRow')
+        ->assertHasNoErrors()
+        ->assertDispatched('instruments-desk-notification')
+        ->assertSet('addingTestRow', false)
+        ->assertSet('editingRowProfileId', null);
+
+    expect(DB::table('test_point')->count())->toBe(1)
+        ->and(DB::table('test_point_value')->count())->toBe(1);
+
+    $component
+        ->call('saveTestRow')
+        ->assertHasNoErrors()
+        ->assertNotDispatched('instruments-desk-notification');
+
+    expect(DB::table('test_point')->count())->toBe(1)
+        ->and(DB::table('test_point_value')->count())->toBe(1);
+});
+
 it('clears a blank template value and rejects an invalid number', function () {
     createInstrumentDetailTestTables();
     insertDynamicRowFixture();
@@ -769,7 +913,7 @@ it('clears a blank template value and rejects an invalid number', function () {
         ->set('templateValues.2', 'keep-me')
         ->call('saveTestRow')
         ->assertHasNoErrors()
-        ->assertDontSee('10.5')
+        ->assertSet('templateValues.1', '')
         ->assertSee('keep-me');
 
     $this->assertDatabaseMissing('test_point_value', [
@@ -809,7 +953,7 @@ it('deletes a row only after confirmation and restores the empty table', functio
     $this->assertDatabaseCount('test_point_value', 0);
 });
 
-it('deletes an empty draft row without save-row validation', function () {
+it('cancels an unsaved draft row without creating or deleting a row', function () {
     createInstrumentDetailTestTables();
     insertDynamicRowFixture();
 
@@ -818,10 +962,10 @@ it('deletes an empty draft row without save-row validation', function () {
         'instrumentType' => 31,
     ])
         ->call('startAddingRow', 1)
-        ->call('askToDeleteTestRow', 1, 1)
-        ->call('deleteTestRowFromModal')
+        ->set('templateValues.1', '10.5')
+        ->call('cancelEditingRow')
         ->assertHasNoErrors()
-        ->assertSee('No test points yet.');
+        ->assertSet('addingTestRow', false);
 
     expect($component->get('deletingPointId'))->toBeNull()
         ->and(DB::table('test_point')->count())->toBe(0)
@@ -844,16 +988,6 @@ it('deletes a populated draft row and preserves the remaining row order and valu
             ->call('saveTestRow')
             ->assertHasNoErrors();
     }
-
-    $component
-        ->call('startAddingRow', 1)
-        ->call('askToDeleteTestRow', 1, 6)
-        ->call('deleteTestRow')
-        ->assertHasNoErrors();
-
-    expect(DB::table('test_point')->count())->toBe(5)
-        ->and(DB::table('test_point')->orderBy('point_order')->pluck('point_order')->all())->toBe([1, 2, 3, 4, 5])
-        ->and(DB::table('test_point_value')->where('test_column_id', 1)->orderBy('test_point_id')->pluck('numeric_value')->all())->toBe([10, 20, 30, 40, 50]);
 
     $component
         ->call('askToDeleteTestRow', 1, 3)

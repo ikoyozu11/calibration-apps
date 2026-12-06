@@ -271,10 +271,10 @@ new class extends Component
 >
     <x-management-shell active="standards">
 
-        <section class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="standard-master-heading">
+        <section data-management-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="standard-master-heading">
             <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <h2 id="standard-master-heading" class="text-base font-semibold tracking-tight text-navy">Standard Master</h2>
-                <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div data-management-toolbar class="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <label for="standard-master-search" class="sr-only">Search by name, type, or serial number</label>
                     <input id="standard-master-search" type="search" wire:model.live.debounce.300ms="search" maxlength="100" class="ui-input" placeholder="Name, Specification, Serial Number">
                     @can('masterdata.manage')
@@ -291,7 +291,7 @@ new class extends Component
             @if ($this->standards()->isEmpty())
                 <p class="px-5 py-8 text-sm text-navy/70">No standards found.</p>
             @else
-                <div class="overflow-x-auto">
+                <div data-management-table class="overflow-x-auto">
                     <table class="management-table">
                         <thead>
                             <tr>
@@ -360,37 +360,37 @@ new class extends Component
         x-transition:enter="transition ease-out duration-200"
         x-transition:enter-start="opacity-0"
         x-transition:enter-end="opacity-100"
-        x-transition:leave="transition ease-in duration-180"
+        x-transition:leave="transition ease-in duration-[160ms]"
         x-transition:leave-start="opacity-100"
         x-transition:leave-end="opacity-0"
-        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/40 px-4 py-8 sm:items-center"
+        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 sm:items-center motion-reduce:transition-none"
         role="presentation"
         x-on:click.self="requestCloseStandardModal()"
     >
         <div
             x-show="standardModalOpen"
-            x-transition:enter="transition ease-out duration-200"
-            x-transition:enter-start="scale-95 opacity-0"
-            x-transition:enter-end="scale-100 opacity-100"
-            x-transition:leave="transition ease-in duration-180"
-            x-transition:leave-start="scale-100 opacity-100"
-            x-transition:leave-end="scale-95 opacity-0"
-            class="w-full max-w-2xl overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-2xl motion-reduce:transition-none"
+            x-transition:enter="transition ease-out duration-[220ms]"
+            x-transition:enter-start="translate-y-2 opacity-0"
+            x-transition:enter-end="translate-y-0 opacity-100"
+            x-transition:leave="transition ease-in duration-[160ms]"
+            x-transition:leave-start="translate-y-0 opacity-100"
+            x-transition:leave-end="translate-y-2 opacity-0"
+            class="w-full max-w-2xl overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-24px_rgb(15_23_42/0.42)] motion-reduce:transition-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="standard-master-modal-heading"
             data-standard-master-modal
             x-on:click.stop
         >
-            <x-modal-header icon="{{ $editingStandardId !== null ? 'pencil' : 'plus' }}">
+            <x-modal-header icon="{{ $editingStandardId !== null ? 'pencil' : 'plus' }}" variant="light">
                 <x-slot:title>
-                    <h2 id="standard-master-modal-heading" class="text-base font-semibold tracking-tight text-white" x-text="editingStandardId !== null ? 'Edit Standard' : 'Add New Standard'"></h2>
+                    <h2 id="standard-master-modal-heading" class="text-base font-semibold tracking-tight text-navy" x-text="editingStandardId !== null ? 'Edit Standard' : 'Add New Standard'"></h2>
                 </x-slot:title>
                 <x-slot:subtitle>
-                    <p class="mt-1 text-sm text-white/80" x-text="editingStandardId !== null ? 'Update the selected standard information.' : 'Create a new standard in the Standard Master.'"></p>
+                    <p class="mt-1 text-sm text-muted" x-text="editingStandardId !== null ? 'Update the selected standard information.' : 'Create a new standard in the Standard Master.'"></p>
                 </x-slot:subtitle>
                 <x-slot:close>
-                    <button type="button" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white" aria-label="Close" x-on:click="requestCloseStandardModal()">&times;</button>
+                    <button type="button" class="grid size-9 shrink-0 place-items-center rounded-lg text-xl leading-none text-muted transition hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-reduce:transition-none" aria-label="Close" x-on:click="requestCloseStandardModal()">&times;</button>
                 </x-slot:close>
             </x-modal-header>
 
@@ -413,9 +413,9 @@ new class extends Component
                     </div>
                 </div>
 
-                <div class="mt-6 flex flex-wrap items-center gap-3 border-t border-brand/20 pt-4">
-                    <button type="submit" class="ui-button-primary" wire:loading.attr="disabled" wire:target="prepareStandardSave" x-text="editingStandardId !== null ? 'Save Changes' : 'Save Standard'"></button>
+                <div class="-mx-5 -mb-5 mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-line/80 bg-white px-5 py-4">
                     <button type="button" class="ui-button-secondary" x-on:click="requestCloseStandardModal()">Cancel</button>
+                    <button type="submit" class="ui-button-export" wire:loading.attr="disabled" wire:target="prepareStandardSave" x-text="editingStandardId !== null ? 'Save Changes' : 'Save Standard'"></button>
                 </div>
             </form>
         </div>

@@ -174,10 +174,10 @@ new class extends Component
 <div data-instruments-page class="px-4 py-8 sm:px-6 lg:px-10">
     <x-management-shell active="instruments">
 
-        <section data-instruments-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="instruments-heading">
+        <section data-instruments-panel data-management-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="instruments-heading">
             <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 md:flex-row md:items-center md:justify-between">
                 <h2 id="instruments-heading" class="text-base font-semibold tracking-tight text-navy">Instrument List</h2>
-                <div data-instruments-toolbar class="grid grid-cols-2 gap-2 md:flex md:items-center">
+                <div data-instruments-toolbar data-management-toolbar class="grid grid-cols-2 gap-2 md:flex md:items-center">
                     <label for="instrument-location" class="sr-only">Filter by location</label>
                     <select id="instrument-location" wire:model.live="locationId" class="order-2 min-w-0 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy md:order-none md:w-48">
                         <option value="">All Locations</option>
@@ -205,7 +205,7 @@ new class extends Component
             @if ($this->instruments->isEmpty())
                 <p class="px-5 py-8 text-sm text-navy/70">{{ $this->locationId !== '' || trim($this->search) !== '' ? 'No instruments found for the selected filters.' : 'No instruments found.' }}</p>
             @else
-                <div class="overflow-x-auto">
+                <div data-management-table class="overflow-x-auto">
                     <table class="management-table">
                         <thead>
                             <tr>

@@ -50,6 +50,7 @@ function createCalibrationSessionDetailTables(): void
         $table->string('snapshot_model')->nullable();
         $table->string('snapshot_serial_number')->nullable();
         $table->string('snapshot_asset_number')->nullable();
+        $table->string('external_vendor_name', 255)->nullable();
     });
 
     Schema::create('calibration_scope', function (Blueprint $table): void {
@@ -319,7 +320,7 @@ it('renders in-progress completed and cancelled session badges apart from due st
             ->assertSee('environment-heading')
             ->assertSee('activity-heading')
             ->assertSee('standard-used-heading')
-            ->assertDontSee('Calibration Information')
+            ->assertSee('Calibration Information')
             ->assertDontSee('Current Due Status');
     } else {
         $this->get(route('calibrations.show', 5))
@@ -327,8 +328,16 @@ it('renders in-progress completed and cancelled session badges apart from due st
             ->assertDontSee('Pin Test Tables')
             ->assertSee('Calibration Information')
             ->assertSee('Current Due Status')
-            ->assertSee('Overdue')
             ->assertDontSee('Calibrated Types');
+
+        if ($status === Calibration::STATUS_CANCELLED) {
+            $this->get(route('calibrations.show', 5))
+                ->assertSee('text-sm font-semibold text-white">—</span>', false)
+                ->assertDontSee('Overdue')
+                ->assertDontSee('On Track');
+        } else {
+            $this->get(route('calibrations.show', 5))->assertSee('Overdue');
+        }
     }
 
     if ($status !== Calibration::STATUS_IN_PROGRESS) {
@@ -356,20 +365,20 @@ it('does not display the unused calibration session remarks field', function () 
         ->assertDontSee('Internal session note that should remain hidden');
 });
 
-it('shows the in-progress date and resume workflow without technical requirement controls', function () {
+it('shows the in-progress global save workflow without technical requirement controls', function () {
     createCalibrationSessionDetailTables();
     insertCalibrationSessionDetailSubject();
     insertCalibrationSessionDetailRequirements();
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Calibration Dates')
-        ->assertSee('Save Dates')
+        ->assertSee('Calibration Information')
+        ->assertSee('Save Changes')
         ->assertSee('Resume')
-        ->assertSee('Save Resume')
         ->assertDontSee('Requirement Modes')
         ->assertDontSee('Resolve Requirement')
-        ->assertDontSee('id="completion-date"');
+        ->assertSee('id="operational-calibration-date"', false)
+        ->assertDontSee('id="session-calibration-date"', false);
 });
 
 it('keeps a missing due date from becoming the session status', function () {
@@ -381,8 +390,8 @@ it('keeps a missing due date from becoming the session status', function () {
 
     $this->get(route('calibrations.show', 5))
         ->assertSee('In Progress')
-        ->assertDontSee('Calibration Information')
-        ->assertDontSee('Current Due Status')
+        ->assertSee('Calibration Information')
+        ->assertDontSee('<dt class="text-xs font-medium text-blue-100/70">Current Due Status</dt>', false)
         ->assertDontSee('On Track')
         ->assertDontSee('Overdue');
 });
@@ -392,6 +401,7 @@ it('renders frozen identity and leaves optional snapshot fields empty', function
     insertCalibrationSessionDetailSubject([
         'snapshot_brand' => null,
         'snapshot_model' => null,
+        'snapshot_serial_number' => null,
         'snapshot_asset_number' => null,
     ]);
 
@@ -415,7 +425,8 @@ it('shows the unpinned test components empty state and no used standards', funct
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Test Components have not been pinned to this session yet.')
+        ->assertSee('No test tables pinned.')
+        ->assertSee('Pin the configured test tables to begin recording measurements.')
         ->assertSee('No standards used.')
         ->assertDontSee('Requirement Modes')
         ->assertDontSee('Resolve Requirement')
@@ -558,7 +569,7 @@ it('does not show internal pinning copy on an external session', function () {
 
     $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
         ->assertOk()
-        ->assertSee('External Certificate PDF');
+        ->assertDontSee('Generate Certificate');
 });
 
 it('hides routine internal sections for external sessions in every terminal state', function (string $status): void {
@@ -578,7 +589,7 @@ it('hides routine internal sections for external sessions in every terminal stat
 
     $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
         ->assertOk()
-        ->assertSee('External Certificate PDF');
+        ->assertDontSee('Generate Certificate');
 
 })->with([
     'in progress' => Calibration::STATUS_IN_PROGRESS,

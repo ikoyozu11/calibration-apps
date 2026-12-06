@@ -11,6 +11,7 @@ use App\TestColumns\TestTableSnapshotBuilder;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\View\ViewException;
 use Livewire\Livewire;
 use Tests\TestRefusingPostgresConnector;
 
@@ -50,6 +51,28 @@ it('lets an engineer see pinning controls on an in-progress internal session', f
         ->assertSee('Pin Test Tables')
         ->assertDontSee('Requirement Modes')
         ->assertDontSee('Resolve Requirement');
+});
+
+it('allows an engineer to pin while ordinary calibration changes remain pending', function () {
+    pinningUiArrange();
+    actingAsRole(ApplicationRoleName::Engineer);
+
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '2026-12-02')
+        ->set('completionDue', '2027-12-02')
+        ->set('resume', 'Pending bench notes')
+        ->assertSet('hasUnsavedChanges', true)
+        ->call('pinTestTables')
+        ->assertHasNoErrors()
+        ->assertSet('completionDate', '2026-12-02')
+        ->assertSet('completionDue', '2027-12-02')
+        ->assertSet('resume', 'Pending bench notes')
+        ->assertSet('hasUnsavedChanges', true);
+
+    expect(DB::table('calibration')->where('calibration_id', 5)->value('calibration_date'))->toBeNull()
+        ->and(DB::table('calibration')->where('calibration_id', 5)->value('calibration_due'))->toBeNull()
+        ->and(DB::table('calibration')->where('calibration_id', 5)->value('resume'))->toBeNull()
+        ->and(DB::table('calibration_scope')->count())->toBe(1);
 });
 
 it('forbids a viewer from pinning test tables', function () {
@@ -274,7 +297,7 @@ it('pins an eligible active profile and copies template values', function () {
     calibrationSessionPinningUiPage()
         ->call('pinTestTables')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification')
+        ->assertDispatched('instruments-desk-test-tables-pinned')
         ->assertSee('Table 20')
         ->assertDontSee('Pin Test Tables')
         ->assertDontSee('Re-Pin');
@@ -499,11 +522,20 @@ it('fails closed when http record cannot use a postgresql write connection', fun
         ]),
     ));
 
-    Livewire::test('pages::calibrations.show', [
-        'calibration' => 5,
-    ])
-        ->call('pinTestTables')
-        ->assertHasErrors(['pinTestTables' => 'Recording this calibration session is not available in this environment.']);
+    $exception = null;
+
+    try {
+        Livewire::test('pages::calibrations.show', [
+            'calibration' => 5,
+        ]);
+    } catch (Throwable $caught) {
+        $exception = $caught;
+    }
+
+    expect($exception)->toBeInstanceOf(ViewException::class)
+        ->and($exception?->getPrevious())->toBeInstanceOf(RecordCalibrationSessionHttpException::class)
+        ->and($exception?->getPrevious()?->getMessage())
+        ->toBe(RecordCalibrationSessionHttpException::writesUnavailable()->getMessage());
 
     expect(DB::table('calibration_scope')->count())->toBe(0)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);

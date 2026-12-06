@@ -143,6 +143,11 @@ it('shows download on session detail for a viewer without upload controls', func
     downloadDocumentPut();
     actingAsRole(ApplicationRoleName::Viewer);
 
+    expect(Gate::allows(ApplicationCapability::CertificatesView->value))->toBeTrue()
+        ->and(Gate::allows(ApplicationCapability::HistoryView->value))->toBeTrue()
+        ->and(Gate::allows(ApplicationCapability::SessionComplete->value))->toBeFalse()
+        ->and(Gate::allows(ApplicationCapability::DocumentsUpload->value))->toBeFalse();
+
     $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
         ->assertOk()
         ->assertSee('View Full PDF')
@@ -306,7 +311,8 @@ it('allows download after cancel without restoring write controls', function () 
 
     $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
         ->assertOk()
-        ->assertSee('Download PDF')
+        ->assertSee('Cancellation Details')
+        ->assertDontSee('Download PDF')
         ->assertDontSee('>Upload PDF</button>', false);
 
     $this->get(downloadDocumentUrl())->assertOk();

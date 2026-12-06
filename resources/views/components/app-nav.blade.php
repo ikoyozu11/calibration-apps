@@ -35,6 +35,7 @@
                 'app-sidebar-nav-link',
                 'app-sidebar-nav-link-active' => $item['active'],
             ])
+            @if ($item['icon'] === 'instrument') data-management-sidebar-link @endif
             aria-label="{{ $item['label'] }}"
             @if ($item['active']) aria-current="page" @endif
         >

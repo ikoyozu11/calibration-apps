@@ -120,15 +120,55 @@ function completeUiMakeReady(): void
 
 function completeUiSubmit(string $date = '2026-10-22', string $due = '2027-10-22'): mixed
 {
+    completeUiSaveBaseline($date, $due);
+
+    return calibrationSessionPinningUiPage()
+        ->call('completeSession');
+}
+
+function completeUiSaveBaseline(
+    string $date = '2026-10-22',
+    string $due = '2027-10-22',
+    string $resume = 'Instrument is suitable for use.',
+): mixed {
+    completeUiMapCurrentActor();
+
     return calibrationSessionPinningUiPage()
         ->set('completionDate', $date)
         ->set('completionDue', $due)
-        ->call('completeSession');
+        ->set('resume', $resume)
+        ->call('saveChanges')
+        ->assertHasNoErrors()
+        ->assertSet('hasUnsavedChanges', false);
 }
 
 function completeUiRow(): object
 {
     return DB::table('calibration')->where('calibration_id', 5)->first();
+}
+
+function completeUiFailOnceUnsafeWrites(): RecordCalibrationSessionHttpConnection
+{
+    $config = new class(config('database')) extends Repository
+    {
+        private bool $refuseNextResolution = true;
+
+        public function get($key, $default = null)
+        {
+            if ($key === 'database.default' && $this->refuseNextResolution) {
+                $this->refuseNextResolution = false;
+
+                return 'pgsql';
+            }
+
+            return parent::get($key, $default);
+        }
+    };
+
+    return new RecordCalibrationSessionHttpConnection(
+        app(CalibrationSessionConnection::class),
+        $config,
+    );
 }
 
 it('shows the internal in-progress complete form without default dates or a green checklist', function () {
@@ -140,16 +180,15 @@ it('shows the internal in-progress complete form without default dates or a gree
     $this->get(route('calibrations.show', 5))
         ->assertOk()
         ->assertSee('Complete Calibration')
-        ->assertSee('Calibration Number')
+        ->assertSee('Instrument Information')
         ->assertSee('Instrument Type')
         ->assertSee('Calibration Method')
         ->assertSee('Session Status')
-        ->assertDontSee('Calibration Information')
+        ->assertSee('Calibration Information')
         ->assertDontSee('Calibrated Types')
         ->assertSee('Calibration Date')
         ->assertSee('Calibration Due')
-        ->assertSee('Save Dates')
-        ->assertSee('Save Resume')
+        ->assertSee('Save Changes')
         ->assertDontSee('ready to complete')
         ->assertDontSee('All requirements met')
         ->assertDontSee('Resolve Requirement')
@@ -163,8 +202,8 @@ it('shows the internal in-progress complete form without default dates or a gree
     $html = calibrationSessionPinningUiPage()->html();
 
     expect($html)->toContain('wire:submit="requestCompleteSession"')
-        ->and($html)->toContain('id="session-calibration-date"')
-        ->and($html)->toContain('id="session-calibration-due"')
+        ->and($html)->toContain('id="operational-calibration-date"')
+        ->and($html)->toContain('id="operational-calibration-due"')
         ->and($html)->not->toContain('value="2026-')
         ->and($html)->not->toContain('value="2027-')
         ->and(completeUiRow()->calibration_date)->toBeNull()
@@ -173,13 +212,34 @@ it('shows the internal in-progress complete form without default dates or a gree
 });
 
 it('asks for confirmation before completing an internal session', function () {
-    completeUiArrange();
+    completeUiArrange(true);
     actingAsRole(ApplicationRoleName::Administrator);
+    completeUiSaveBaseline();
 
     calibrationSessionPinningUiPage()
         ->call('requestCompleteSession')
         ->assertHasNoErrors()
         ->assertDispatched('instruments-desk-confirm-completion');
+});
+
+it('rejects internal completion while calibration changes remain unsaved', function () {
+    completeUiArrange(true);
+    completeUiMapCurrentActor();
+
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '2026-10-22')
+        ->set('completionDue', '2027-10-22')
+        ->set('resume', 'Pending bench notes')
+        ->assertSet('hasUnsavedChanges', true)
+        ->call('completeSession')
+        ->assertHasErrors(['completeSession' => 'Save your pending calibration changes before completing the session.']);
+
+    expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
+        ->and(completeUiRow()->calibration_date)->toBeNull()
+        ->and(completeUiRow()->calibration_due)->toBeNull()
+        ->and(completeUiRow()->resume)->toBeNull()
+        ->and(completeUiRow()->certificate_number)->toBeNull()
+        ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
 });
 
 it('cancels an in-progress session from the detail page and preserves its records', function () {
@@ -194,10 +254,14 @@ it('cancels an in-progress session from the detail page and preserves its record
         ->set('cancellationReason', 'Instrument withdrawn from service')
         ->call('cancelSession')
         ->assertHasNoErrors()
+        ->assertSet('cancellationAcknowledgementOpen', true)
         ->assertDispatched('instruments-desk-terminal-success')
         ->assertDontSee('The calibration session has been cancelled.')
-        ->assertSee('Cancelled')
+        ->assertSee('Calibration cancelled')
+        ->assertDontSee('Cancellation Details')
         ->assertDontSee('Confirm Cancellation');
+
+    expect($page->html())->toMatch('/wire:click="saveChanges"[^>]*disabled/');
 
     $after = calibrationSessionPinningUiFingerprint();
     expect($after['scopes'])->toBe($before['scopes'])
@@ -206,6 +270,7 @@ it('cancels an in-progress session from the detail page and preserves its record
         ->and(DB::table('calibration')->where('calibration_id', 5)->value('session_status'))->toBe(Calibration::STATUS_CANCELLED)
         ->and(DB::table('calibration')->where('calibration_id', 5)->value('cancelled_reason'))->toBe('Instrument withdrawn from service')
         ->and(DB::table('calibration')->where('calibration_id', 5)->value('cancelled_by_user_id'))->toBe(501)
+        ->and($page->instance()->canRecordSession())->toBeFalse()
         ->and($page->instance()->canShowCancelSection())->toBeFalse();
 });
 
@@ -275,11 +340,12 @@ it('hides complete UI for an external session and rejects the write', function (
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Complete External Calibration')
+        ->assertSee('Complete Calibration')
         ->assertDontSee('Complete requires a frozen instrument identity and location, Internal Calibration Team')
         ->assertDontSee('>Complete Calibration</button>', false);
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => 'This Complete action is available only for an internal calibration session.']);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -304,6 +370,8 @@ it('shows a completed internal session as read-only', function () {
         ->assertSee('2026-10-22')
         ->assertSee('2027-10-22')
         ->assertSee('Action Date')
+        ->assertDontSee('Cancellation Details')
+        ->assertDontSee('calibration-required-indicator')
         ->assertDontSee('2019-01-01')
         ->assertDontSee('Calibration Result')
         ->assertDontSee('Complete Calibration')
@@ -326,11 +394,15 @@ it('shows a cancelled internal session as read-only', function () {
         ->assertOk()
         ->assertSee('Cancelled')
         ->assertSee('Calibration Information')
+        ->assertSeeInOrder(['Instrument Information', 'Cancellation Details', 'Calibration Information'])
         ->assertDontSee('Calibrated Types')
         ->assertSee('Cancellation Details')
         ->assertSee('Instrument withdrawn from service')
         ->assertSee('App User #501')
-        ->assertSee('2026-10-22 11:30:00')
+        ->assertSee('22 Oct 2026, 18:30 WIB')
+        ->assertDontSee('Calibration Label')
+        ->assertDontSee('calibration-required-indicator')
+        ->assertSee('No test results recorded')
         ->assertSee('Action Date')
         ->assertDontSee('2019-01-01')
         ->assertDontSee('Calibration Result')
@@ -352,12 +424,13 @@ it('does not write when the complete section is displayed', function () {
 
 it('requires an explicit calibration date', function () {
     completeUiArrange(true);
+    completeUiMapCurrentActor();
     $before = calibrationSessionPinningUiFingerprint();
 
     calibrationSessionPinningUiPage()
         ->set('completionDue', '2027-10-22')
-        ->call('completeSession')
-        ->assertHasErrors(['completionDate' => 'Calibration Date is required.']);
+        ->call('saveChanges')
+        ->assertHasErrors(['saveChanges' => 'The calibration changes could not be saved. Your pending changes were kept.']);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
 });
@@ -365,9 +438,7 @@ it('requires an explicit calibration date', function () {
 it('suggests a due date from the calibration date', function () {
     completeUiArrange(true);
 
-    calibrationSessionPinningUiPage()
-        ->set('completionDate', '2026-10-22')
-        ->call('completeSession')
+    completeUiSaveBaseline('2026-10-22', '2027-10-22')
         ->assertHasNoErrors();
 
     expect(completeUiRow()->calibration_due)->toBe('2027-10-22');
@@ -375,30 +446,42 @@ it('suggests a due date from the calibration date', function () {
 
 it('rejects an invalid date format', function () {
     completeUiArrange(true);
+    completeUiMapCurrentActor();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit('22-10-2026', '2027-10-22')
-        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::invalidDates()->getMessage()]);
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '22-10-2026')
+        ->set('completionDue', '2027-10-22')
+        ->call('saveChanges')
+        ->assertHasErrors(['saveChanges' => 'The calibration changes could not be saved. Your pending changes were kept.']);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
 });
 
 it('rejects an impossible calendar date', function () {
     completeUiArrange(true);
+    completeUiMapCurrentActor();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit('2026-02-30', '2027-10-22')
-        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::invalidDates()->getMessage()]);
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '2026-02-30')
+        ->set('completionDue', '2027-10-22')
+        ->call('saveChanges')
+        ->assertHasErrors('saveChanges');
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
 });
 
 it('rejects a due date before the calibration date', function () {
     completeUiArrange(true);
+    completeUiMapCurrentActor();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit('2026-10-22', '2026-10-21')
-        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::dueBeforeCalibrationDate()->getMessage()]);
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '2026-10-22')
+        ->set('completionDue', '2026-10-21')
+        ->call('saveChanges')
+        ->assertHasErrors(['saveChanges' => 'The calibration changes could not be saved. Your pending changes were kept.']);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
 });
@@ -425,9 +508,11 @@ it('persists a later due date without interval math', function () {
 it('completes a valid internal session and leaves recorded data unchanged', function () {
     completeUiArrange(true);
     actingAsRole(ApplicationRoleName::Administrator);
+    completeUiSaveBaseline();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasNoErrors()
         ->assertDispatched('instruments-desk-terminal-success')
         ->assertDontSee('The calibration session has been completed.');
@@ -454,6 +539,7 @@ it('completes a valid internal session and leaves recorded data unchanged', func
 it('lets an engineer complete an eligible internal session', function () {
     completeUiArrange(true);
     actingAsRole(ApplicationRoleName::Engineer);
+    completeUiSaveBaseline();
 
     expect(Gate::allows(ApplicationCapability::SessionComplete->value))->toBeTrue();
 
@@ -464,7 +550,9 @@ it('lets an engineer complete an eligible internal session', function () {
     expect(calibrationSessionPinningUiPage()->instance()->canCompleteSession())->toBeTrue()
         ->and(calibrationSessionPinningUiPage()->html())->toContain('wire:submit="requestCompleteSession"');
 
-    completeUiSubmit()->assertHasNoErrors();
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
+        ->assertHasNoErrors();
 
     expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_COMPLETED)
         ->and(completeUiRow()->certificate_number)->toBeNull();
@@ -472,12 +560,14 @@ it('lets an engineer complete an eligible internal session', function () {
 
 it('rejects complete when frozen identity is missing', function () {
     completeUiArrange(true);
+    completeUiSaveBaseline();
     DB::table('calibration')->where('calibration_id', 5)->update([
         'snapshot_instrument_name' => null,
     ]);
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::missingFrozenIdentity()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -485,12 +575,14 @@ it('rejects complete when frozen identity is missing', function () {
 
 it('rejects complete when frozen location is missing', function () {
     completeUiArrange();
+    completeUiSaveBaseline();
     DB::table('calibration')->where('calibration_id', 5)->update([
         'calibration_provider_id' => 77,
     ]);
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::missingFrozenIdentity()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -498,12 +590,14 @@ it('rejects complete when frozen location is missing', function () {
 
 it('rejects complete when the provider is not the internal team', function () {
     completeUiArrange(true);
+    completeUiSaveBaseline();
     DB::table('calibration')->where('calibration_id', 5)->update([
         'calibration_provider_id' => 3,
     ]);
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::missingInternalProvider()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -532,9 +626,12 @@ it('does not reject completion solely for a not-configured requirement mode', fu
     );
     insertCalibrationSessionInternalProvider();
     applyCalibrationSessionFrozenLocation();
+    insertCalibrationSessionStandardUsage();
+    insertCalibrationSessionActivity();
+    completeUiSaveBaseline();
     $before = calibrationSessionPinningUiFingerprint();
 
-    $component = completeUiSubmit();
+    $component = calibrationSessionPinningUiPage()->call('completeSession');
 
     expect($component->errors()->get('completeSession'))
         ->not->toContain(CompleteCalibrationSessionException::unresolvedRequirementMode($category)->getMessage())
@@ -554,29 +651,32 @@ it('rejects required standards without a usage row', function () {
     insertCalibrationSessionEnvironmentValue();
     insertCalibrationSessionEnvironmentValue(['parameter_id' => 2, 'numeric_value' => '55']);
     insertCalibrationSessionEntryPinnedScope();
+    completeUiSaveBaseline();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::missingRequiredStandards()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
 });
 
-it('completes a ready session without any activity rows', function () {
+it('requires an activity row before completing a ready session', function () {
     completeUiArrange(true);
+    completeUiSaveBaseline();
     DB::table('calibration_activity')->delete();
 
-    completeUiSubmit()
-        ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-terminal-success')
-        ->assertDontSee('The calibration session has been completed.');
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
+        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::missingRequiredActivity()->getMessage()]);
 
-    expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_COMPLETED)
+    expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and(DB::table('calibration_activity')->count())->toBe(0);
 });
 
 it('completes a ready session without environment configuration confirmation', function () {
     completeUiArrange(true);
+    completeUiSaveBaseline();
     DB::table('calibration_requirement_snapshot')
         ->where('requirement_category', InstrumentTypeRequirement::CATEGORY_ENVIRONMENT)
         ->update([
@@ -585,7 +685,8 @@ it('completes a ready session without environment configuration confirmation', f
             'configuration_confirmed_by_user_id' => null,
         ]);
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasNoErrors()
         ->assertDispatched('instruments-desk-terminal-success')
         ->assertDontSee('The calibration session has been completed.');
@@ -599,10 +700,12 @@ it('completes a ready session without environment configuration confirmation', f
 
 it('rejects complete when a required environment measurement is missing', function () {
     completeUiArrange(true);
+    completeUiSaveBaseline();
     DB::table('calibration_environment_value')->delete();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::incompleteEnvironment()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -617,9 +720,11 @@ it('rejects complete when a required test table is not pinned', function () {
     confirmCalibrationSessionEnvironment();
     insertCalibrationSessionEnvironmentValue();
     insertCalibrationSessionEnvironmentValue(['parameter_id' => 2, 'numeric_value' => '55']);
+    completeUiSaveBaseline();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::missingRequiredPin()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -642,6 +747,7 @@ it('rejects complete when a required test cell is missing', function () {
         'calibration_test_result_id' => 70,
         'numeric_value' => '100.5',
     ]);
+    completeUiSaveBaseline();
     insertCalibrationSessionResultCell([
         'calibration_result_value_id' => 711,
         'calibration_test_result_id' => 71,
@@ -649,7 +755,8 @@ it('rejects complete when a required test cell is missing', function () {
     ]);
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => 'Required test component reading is missing an engineer-entered value.']);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before)
@@ -666,9 +773,10 @@ it('does not silently materialize missing template values during complete', func
     insertCalibrationSessionEnvironmentValue();
     insertCalibrationSessionEnvironmentValue(['parameter_id' => 2, 'numeric_value' => '55']);
     insertCalibrationSessionEntryPinnedScope();
+    completeUiSaveBaseline();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()->assertHasErrors('completeSession');
+    calibrationSessionPinningUiPage()->call('completeSession')->assertHasErrors('completeSession');
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before)
         ->and(DB::table('calibration_result_value')->count())->toBe(0);
@@ -676,9 +784,12 @@ it('does not silently materialize missing template values during complete', func
 
 it('follows optional category rules without creating missing records', function () {
     completeUiArrangeOptional();
+    insertCalibrationSessionStandardUsage();
+    insertCalibrationSessionActivity();
+    completeUiSaveBaseline();
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()->assertHasNoErrors();
+    calibrationSessionPinningUiPage()->call('completeSession')->assertHasNoErrors();
 
     $after = calibrationSessionPinningUiFingerprint();
 
@@ -710,7 +821,8 @@ it('rejects complete for a completed session', function () {
     ]);
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::invalidSessionStatus()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -723,7 +835,8 @@ it('rejects complete for a cancelled session', function () {
     ]);
     $before = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::invalidSessionStatus()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($before);
@@ -735,7 +848,8 @@ it('rejects a repeated complete without extra writes', function () {
     completeUiSubmit()->assertHasNoErrors();
     $afterFirst = calibrationSessionPinningUiFingerprint();
 
-    completeUiSubmit()
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
         ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::invalidSessionStatus()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($afterFirst);
@@ -744,6 +858,7 @@ it('rejects a repeated complete without extra writes', function () {
 it('denies internal complete when session.complete is denied even if session.record is allowed', function () {
     completeUiArrange(true);
     actingAsRole(ApplicationRoleName::Administrator);
+    completeUiSaveBaseline();
     denySessionCompleteWhileAllowingSessionRecord();
 
     try {
@@ -770,7 +885,7 @@ it('denies internal complete when session.complete is denied even if session.rec
 
         calibrationSessionPinningUiPage()
             ->set('environmentInputs.1', '24.00')
-            ->call('saveEnvironmentMeasurement', 1)
+            ->call('saveChanges')
             ->assertHasNoErrors();
 
         expect(DB::table('calibration_environment_value')->where('parameter_id', 1)->value('numeric_value'))
@@ -785,29 +900,13 @@ it('denies internal complete when session.complete is denied even if session.rec
 it('fails closed when http complete cannot use a postgresql write connection', function () {
     completeUiArrange(true);
 
-    app()->instance(RecordCalibrationSessionHttpConnection::class, new RecordCalibrationSessionHttpConnection(
-        app(CalibrationSessionConnection::class),
-        new Repository([
-            'database' => [
-                'default' => 'pgsql',
-                'connections' => [
-                    'pgsql' => [
-                        'driver' => 'pgsql',
-                        'database' => 'calibration_db',
-                        'url' => null,
-                    ],
-                ],
-            ],
-        ]),
-    ));
+    completeUiSaveBaseline();
+    $page = calibrationSessionPinningUiPage();
 
-    Livewire::test('pages::calibrations.show', [
-        'calibration' => 5,
-    ])
-        ->set('completionDate', '2026-10-22')
-        ->set('completionDue', '2027-10-22')
-        ->call('completeSession')
-        ->assertHasErrors(['completeSession' => RecordCalibrationSessionHttpException::writesUnavailable()->getMessage()]);
+    app()->instance(RecordCalibrationSessionHttpConnection::class, completeUiFailOnceUnsafeWrites());
+
+    expect(fn () => $page->call('completeSession'))
+        ->toThrow(RecordCalibrationSessionHttpException::class, RecordCalibrationSessionHttpException::writesUnavailable()->getMessage());
 
     expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);

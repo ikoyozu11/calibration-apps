@@ -49,6 +49,7 @@ function createCalibrationDetailTestTables(): void
         $table->date('action_date')->nullable();
         $table->text('resume')->nullable();
         $table->unsignedBigInteger('customer_id')->nullable();
+        $table->string('external_vendor_name', 255)->nullable();
         addCalibrationSessionColumns($table);
     });
 
@@ -868,7 +869,7 @@ it('shows only the types covered by the opened calibration', function () {
     $response = $this->get(route('calibrations.show', 3));
 
     $response
-        ->assertSee('Back to calibrations')
+        ->assertSee('Back to Calibrations')
         ->assertSee('href="'.route('calibrations.index').'"', false)
         ->assertSee('href="'.route('instruments.show', 3).'"', false)
         ->assertSeeInOrder(['Sodiline', 'Sodim', 'Weight', 'PDV - PD', 'WEIGHT-001', 'ASSET-9'])

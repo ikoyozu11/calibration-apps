@@ -3,9 +3,9 @@
 use App\Authorization\ApplicationRoleName;
 use App\CalibrationSessions\CalibrationSessionConnection;
 use App\CalibrationSessions\CalibrationSessionDetailPresenter;
-use App\CalibrationSessions\RecordCalibrationActivityException;
 use App\CalibrationSessions\RecordCalibrationSessionHttpConnection;
 use App\CalibrationSessions\ResolveCalibrationRequirementException;
+use App\CalibrationSessions\SaveCalibrationSessionChangesException;
 use App\Models\Calibration;
 use App\Models\InstrumentTypeRequirement;
 use Illuminate\Config\Repository;
@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\View\ViewException;
 use Livewire\Livewire;
 use Tests\TestRefusingPostgresConnector;
 
@@ -48,10 +49,10 @@ function activityUiArrange(
 function activityUiAdd(int $activityId, string $description = '', string $result = ''): mixed
 {
     return calibrationSessionPinningUiPage()
-        ->set('selectedActivityId', (string) $activityId)
-        ->set('newActivityDescription', $description)
-        ->set('newActivityResult', $result)
-        ->call('addActivity');
+        ->call('openAddActivityModal')
+        ->set('modalActivityIds', [(string) $activityId])
+        ->call('addSelectedActivities')
+        ->call('saveChanges');
 }
 
 /**
@@ -61,7 +62,7 @@ function activityUiSave(array $activityIds): mixed
 {
     return calibrationSessionPinningUiPage()
         ->set('selectedActivityIds', array_map(static fn (int $activityId): string => (string) $activityId, $activityIds))
-        ->call('saveActivities');
+        ->call('saveChanges');
 }
 
 function activityUiRow(int $activityRowId): ?object
@@ -90,7 +91,8 @@ it('lets an administrator add an activity from the global catalog', function () 
         ->set('modalActivityIds', ['10'])
         ->call('addSelectedActivities')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->call('saveChanges')
+        ->assertHasNoErrors();
 
     expect(activityUiRow(1))->toMatchArray([
         'calibration_id' => 5,
@@ -160,7 +162,7 @@ it('rejects activity changes on an external session', function () {
         ->assertDontSee('Record Activity');
 
     activityUiSave([10])
-        ->assertHasErrors(['saveActivities' => RecordCalibrationActivityException::unsupportedCalibrationMethod()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => SaveCalibrationSessionChangesException::invalidSession()->getMessage()]);
 
     expect(DB::table('calibration_activity')->count())->toBe(0);
 });
@@ -179,7 +181,7 @@ it('keeps completed sessions read-only for activities', function () {
         ->assertDontSee('Record Activity');
 
     activityUiSave([11])
-        ->assertHasErrors(['saveActivities' => RecordCalibrationActivityException::invalidSessionStatus()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => SaveCalibrationSessionChangesException::invalidSession()->getMessage()]);
 
     expect(DB::table('calibration_activity')->count())->toBe(1);
 });
@@ -198,7 +200,7 @@ it('keeps cancelled sessions read-only for activities', function () {
         ->assertDontSee('Record Activity');
 
     activityUiSave([])
-        ->assertHasErrors(['saveActivities' => RecordCalibrationActivityException::invalidSessionStatus()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => SaveCalibrationSessionChangesException::invalidSession()->getMessage()]);
 
     expect(DB::table('calibration_activity')->count())->toBe(1);
 });
@@ -354,10 +356,10 @@ it('filters the add activity modal and excludes recorded activities', function (
         ->assertSee('Adjustment')
         ->assertDontSee('activity-option-10')
         ->set('activitySearch', 'does-not-exist')
-        ->assertSee('No additional active activities are available.');
+        ->assertSee('No activities found.');
 });
 
-it('removes a recorded activity through the compact activity list', function () {
+it('removes a recorded activity from pending state without persisting immediately', function () {
     activityUiArrange();
     activityUiSave([10])->assertHasNoErrors();
 
@@ -365,11 +367,12 @@ it('removes a recorded activity through the compact activity list', function () 
         ->call('askToRemoveActivity', 1)
         ->assertDispatched('instruments-desk-confirm-activity-removal')
         ->set('removingActivityId', 1)
-        ->call('removeActivity')
+        ->call('removePendingActivity')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertSet('selectedActivityIds', [])
+        ->assertDontSee('Use Save Changes to persist internal calibration updates.');
 
-    expect(DB::table('calibration_activity')->count())->toBe(0);
+    expect(DB::table('calibration_activity')->count())->toBe(1);
 });
 
 it('keeps already recorded activities available for removal', function () {
@@ -387,7 +390,7 @@ it('saves multiple selections and then removes one', function () {
 
     activityUiSave([10, 11])
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(DB::table('calibration_activity')->orderBy('activity_order')->pluck('activity_id')->all())->toBe([10, 11]);
 
@@ -414,7 +417,7 @@ it('shows an empty catalog state without inserting activities', function () {
 
     calibrationSessionPinningUiPage()
         ->call('openAddActivityModal')
-        ->assertSee('No additional active activities are available.');
+        ->assertSee('No activities found.');
 
     expect(DB::table('calibration_activity')->count())->toBe(0)
         ->and(DB::table('calibration_activity_master')->count())->toBe(0);
@@ -434,19 +437,27 @@ it('rejects a duplicate activity without modifying the master catalog', function
 it('rejects an inactive activity master', function () {
     activityUiArrange();
 
-    activityUiSave([12])
-        ->assertHasErrors(['saveActivities' => RecordCalibrationActivityException::inactiveActivityMaster()->getMessage()]);
+    $page = calibrationSessionPinningUiPage()
+        ->call('openAddActivityModal')
+        ->set('modalActivityIds', ['12'])
+        ->call('addSelectedActivities')
+        ->assertHasNoErrors();
 
-    expect(DB::table('calibration_activity')->count())->toBe(0);
+    expect($page->get('selectedActivityIds'))->toBe([])
+        ->and(DB::table('calibration_activity')->count())->toBe(0);
 });
 
 it('rejects an unknown activity master', function () {
     activityUiArrange();
 
-    activityUiSave([99])
-        ->assertHasErrors(['saveActivities' => RecordCalibrationActivityException::missingActivityMaster()->getMessage()]);
+    $page = calibrationSessionPinningUiPage()
+        ->call('openAddActivityModal')
+        ->set('modalActivityIds', ['99'])
+        ->call('addSelectedActivities')
+        ->assertHasNoErrors();
 
-    expect(DB::table('calibration_activity')->count())->toBe(0);
+    expect($page->get('selectedActivityIds'))->toBe([])
+        ->and(DB::table('calibration_activity')->count())->toBe(0);
 });
 
 it('saves an empty activity selection', function () {
@@ -505,9 +516,11 @@ it('removes a usage, the final required usage, and compacts remaining order', fu
 
     calibrationSessionPinningUiPage()
         ->set('removingActivityId', 1)
-        ->call('removeActivity')
+        ->call('removePendingActivity')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->call('saveChanges')
+        ->assertHasNoErrors()
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(DB::table('calibration_activity')->orderBy('activity_order')->pluck('calibration_activity_id')->all())->toBe([2])
         ->and(DB::table('calibration_activity')->orderBy('activity_order')->pluck('activity_order')->all())->toBe([1])
@@ -516,7 +529,9 @@ it('removes a usage, the final required usage, and compacts remaining order', fu
 
     calibrationSessionPinningUiPage()
         ->set('removingActivityId', 2)
-        ->call('removeActivity')
+        ->call('removePendingActivity')
+        ->assertHasNoErrors()
+        ->call('saveChanges')
         ->assertHasNoErrors();
 
     expect(DB::table('calibration_activity')->count())->toBe(0)
@@ -547,7 +562,9 @@ it('renumbers remaining rows including legacy free-text activities', function ()
 
     calibrationSessionPinningUiPage()
         ->set('removingActivityId', 1)
-        ->call('removeActivity')
+        ->call('removePendingActivity')
+        ->assertHasNoErrors()
+        ->call('saveChanges')
         ->assertHasNoErrors();
 
     expect(activityUiRow(2))->toMatchArray([
@@ -586,7 +603,7 @@ it('protects activity belonging to another session', function () {
     calibrationSessionPinningUiPage()
         ->set('removingActivityId', 90)
         ->call('removeActivity')
-        ->assertHasErrors(['removeActivity' => RecordCalibrationActivityException::foreignSessionActivity()->getMessage()]);
+        ->assertHasErrors(['removeActivity' => 'Use Save Changes to persist internal calibration updates.']);
 
     expect(activityUiRow(90)?->calibration_id)->toBe(41)
         ->and(DB::table('calibration_activity')->where('calibration_id', 5)->count())->toBe(1);
@@ -655,12 +672,9 @@ it('fails closed when http activity recording cannot use a postgresql write conn
         ]),
     ));
 
-    Livewire::test('pages::calibrations.show', [
+    expect(fn () => Livewire::test('pages::calibrations.show', [
         'calibration' => 5,
-    ])
-        ->set('selectedActivityIds', ['10'])
-        ->call('saveActivities')
-        ->assertHasErrors(['saveActivities' => 'Recording this calibration session is not available in this environment.']);
+    ]))->toThrow(ViewException::class, 'Recording this calibration session is not available in this environment.');
 
     expect(DB::table('calibration_activity')->count())->toBe(0)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
@@ -690,15 +704,14 @@ it('keeps pinning, result entry, and standard usage available', function () {
     $cellKey = CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading');
     calibrationSessionPinningUiPage()
         ->set('resultInputs.'.$cellKey, '12.25')
-        ->call('saveTestResult', 8, 11, 'reading')
+        ->call('openAddStandardModal')
+        ->set('modalStandardIds', ['5'])
+        ->call('addSelectedStandards')
+        ->call('openAddActivityModal')
+        ->set('modalActivityIds', ['10'])
+        ->call('addSelectedActivities')
+        ->call('saveChanges')
         ->assertHasNoErrors();
-
-    calibrationSessionPinningUiPage()
-        ->set('usageStandardId', '5')
-        ->call('addStandardUsage')
-        ->assertHasNoErrors();
-
-    activityUiAdd(10, 'Wiped', 'Pass')->assertHasNoErrors();
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(1)
         ->and(activityUiRow(1)?->activity_id)->toBe(10)

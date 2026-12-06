@@ -571,6 +571,7 @@ new class extends Component
 
 <div
     class="px-4 py-8 sm:px-6 lg:px-10"
+    data-instrument-detail-page
     data-component-id="{{ $this->getId() }}"
     x-data="{
         editingIdentity: $wire.entangle('editingIdentity'),
@@ -581,27 +582,49 @@ new class extends Component
     x-on:keydown.escape.window="if (editingIdentity) requestCloseIdentityModal()"
     x-init="$watch('editingIdentity', (open) => $nextTick(() => open ? $refs.editIdentityName?.focus() : $refs.editIdentityButton?.focus()))"
 >
-    <div class="mx-auto flex max-w-6xl flex-col gap-8">
-        <header>
-            <a href="{{ route('instruments.index') }}" class="ui-button-secondary w-fit gap-2 shadow-[0_10px_18px_-14px_rgb(22_49_114/0.9)]">
+    <div class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
+        <a href="{{ route('instruments.index') }}" class="ui-button-outline w-fit gap-2" data-instrument-detail-back>
                 <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M15 6 9 12l6 6" />
                 </svg>
                 Back to instruments
-            </a>
-            <h1 class="mt-4 text-2xl font-semibold tracking-tight text-navy">{{ $this->currentInstrument()->instrument_name }}</h1>
-            <p class="mt-1 text-sm text-muted">{{ $this->currentInstrumentType()?->type_name ?? 'Instrument identity' }}</p>
+        </a>
+
+        <header data-instrument-detail-header class="overflow-hidden rounded-2xl bg-gradient-to-br from-[#14263F] via-[#1D4E73] to-[#365F83] px-5 py-6 text-white shadow-[0_22px_44px_-28px_rgb(20_38_63/0.8)] sm:px-7 sm:py-7">
+            <p class="text-xs font-semibold uppercase tracking-[0.16em] text-blue-100/75">Instrument Detail</p>
+            <h1 class="mt-2 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ $this->currentInstrument()->instrument_name }}</h1>
+            @php
+                $instrument = $this->currentInstrument();
+                $instrumentType = $this->currentInstrumentType();
+                $locationParts = collect([
+                    $instrument->detailLocation?->location?->location_name,
+                    $instrument->detailLocation?->detail_location_name,
+                ])->filter(fn ($value) => filled($value));
+                $metadataItems = collect([
+                    $instrumentType?->type_name,
+                    filled($instrument->serial_number) ? 'Serial No. '.$instrument->serial_number : null,
+                    $locationParts->isNotEmpty() ? $locationParts->implode(' / ') : null,
+                ])->filter(fn ($value) => filled($value));
+            @endphp
+            <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-blue-100/80" aria-label="Instrument metadata">
+                @foreach ($metadataItems as $metadataItem)
+                    @if (! $loop->first)
+                        <span class="text-blue-200/60" aria-hidden="true">·</span>
+                    @endif
+                    <span class="break-words">{{ $metadataItem }}</span>
+                @endforeach
+            </div>
         </header>
 
-        <section class="overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-[0_16px_32px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="instrument-identity-heading">
-            <div class="flex flex-col gap-3 bg-navy px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <h2 id="instrument-identity-heading" class="text-base font-semibold tracking-tight text-white">Instrument Identity</h2>
+        <section data-instrument-detail-panel class="ui-card overflow-hidden" aria-labelledby="instrument-identity-heading">
+            <div class="flex flex-col gap-3 border-b border-line/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <h2 id="instrument-identity-heading" class="text-base font-semibold tracking-tight text-navy">Instrument Identity</h2>
                 @can('masterdata.manage')
                     <button
                         x-ref="editIdentityButton"
                         type="button"
                         wire:click="startEditingIdentity"
-                        class="ui-button-manage gap-2"
+                        class="ui-button-export gap-2"
                     >
                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                             <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -613,22 +636,22 @@ new class extends Component
                 @endcan
             </div>
 
-            <dl class="grid gap-3 px-5 py-5 sm:grid-cols-2 lg:grid-cols-3">
+            <dl class="instrument-detail-identity-grid grid gap-x-0 gap-y-0 px-5 py-5 sm:grid-cols-2 md:grid-cols-3 2xl:grid-cols-4">
                 @foreach ($this->identity() as $field)
-                    <div wire:key="identity-{{ $field['label'] }}" class="rounded-xl border border-white/70 bg-[#edf4fa] px-4 py-3 shadow-[inset_0_1px_0_rgb(255_255_255/0.8)]">
+                    <div wire:key="identity-{{ $field['label'] }}" class="px-3 py-3">
                         <dt class="text-xs font-medium text-muted">{{ $field['label'] }}</dt>
-                        <dd class="mt-1 text-sm font-semibold text-navy">{{ $field['value'] }}</dd>
+                        <dd class="mt-1 break-words text-sm font-medium text-navy">{{ $field['value'] }}</dd>
                     </div>
                 @endforeach
             </dl>
         </section>
 
-        <section class="overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-[0_16px_32px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="test-components-heading">
-            <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <section data-instrument-detail-panel class="ui-card overflow-hidden" aria-labelledby="test-components-heading">
+            <div class="flex flex-col gap-3 border-b border-line/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <h2 id="test-components-heading" class="text-base font-semibold tracking-tight text-navy">Test Components</h2>
                 @can('masterdata.manage')
                 @if ($this->currentInstrumentType() !== null)
-                    <a href="{{ route('instruments.types.test-components', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-manage gap-2">
+                    <a href="{{ route('instruments.types.test-components', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-export gap-2">
                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                             <path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16" />
                             <path stroke-linecap="round" d="M8 4v4M16 10v4M10 16v4" />
@@ -658,22 +681,22 @@ new class extends Component
 
                             @if ($profile->testColumns->isNotEmpty())
                                 <div class="overflow-x-auto">
-                                    <table class="ui-table">
-                                        <thead class="bg-navy text-xs font-medium text-white">
+                                    <table class="management-table w-full min-w-[720px]">
+                                        <thead>
                                             <tr>
                                                 @foreach ($profile->testColumns as $column)
                                                     <th scope="col" wire:key="test-column-{{ $column->test_column_id }}" class="px-5 py-3 font-medium">
                                                         {{ $column->column_label }}
                                                         @if (filled($column->unit))
-                                                            <span class="font-normal text-white/70">({{ $column->unit }})</span>
+                                                            <span class="font-normal text-navy/60">({{ $column->unit }})</span>
                                                         @endif
                                                     </th>
                                                 @endforeach
                                             </tr>
                                         </thead>
-                                        <tbody class="divide-y divide-white/70">
+                                        <tbody>
                                             @forelse ($profile->testPoints as $point)
-                                                <tr wire:key="test-point-{{ $point->test_point_id }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec]">
+                                                <tr wire:key="test-point-{{ $point->test_point_id }}">
                                                     @foreach ($profile->testColumns as $column)
                                                         <td wire:key="test-cell-{{ $point->test_point_id }}-{{ $column->test_column_id }}" @class([
                                                             'px-5 py-3.5 text-navy',
@@ -694,8 +717,8 @@ new class extends Component
                                 <p class="py-4 text-sm text-navy/70">No test points yet.</p>
                             @else
                                 <div class="overflow-x-auto">
-                                    <table class="ui-table">
-                                        <thead class="bg-navy text-xs font-medium text-white">
+                                    <table class="management-table w-full min-w-[720px]">
+                                        <thead>
                                             <tr>
                                                 <th scope="col" class="px-5 py-3 font-medium">Point</th>
                                                 <th scope="col" class="px-5 py-3 font-medium">Nominal</th>
@@ -705,9 +728,9 @@ new class extends Component
                                                 <th scope="col" class="px-5 py-3 font-medium">Description</th>
                                             </tr>
                                         </thead>
-                                        <tbody class="divide-y divide-white/70">
+                                        <tbody>
                                             @foreach ($profile->testPoints as $point)
-                                                <tr wire:key="test-point-{{ $point->test_point_id }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec]">
+                                                <tr wire:key="test-point-{{ $point->test_point_id }}">
                                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ $point->point_order }}</td>
                                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ filled($point->nominal_value) ? $point->nominal_value : '—' }}</td>
                                                     <td class="px-5 py-3.5 text-navy">{{ filled($point->unit) ? $point->unit : '—' }}</td>
@@ -726,12 +749,13 @@ new class extends Component
             @endif
         </section>
 
-        <section class="overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-[0_16px_32px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="standards-used-heading">
-            <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div class="grid items-start gap-6 2xl:grid-cols-[3fr_2fr]">
+        <section data-instrument-detail-panel class="ui-card overflow-hidden" aria-labelledby="standards-used-heading">
+            <div class="flex flex-col gap-3 border-b border-line/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <h2 id="standards-used-heading" class="text-base font-semibold tracking-tight text-navy">Standard(s) Used</h2>
                 @can('masterdata.manage')
                 @if ($this->currentInstrumentType() !== null)
-                    <a href="{{ route('instruments.types.standards', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-manage gap-2">
+                    <a href="{{ route('instruments.types.standards', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-export gap-2">
                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 19.5 15-15a2.12 2.12 0 0 1 3 3l-15 15a2.12 2.12 0 0 1-3-3Z" />
                             <path stroke-linecap="round" d="m14 7 3 3m-6 1 3 3m-6 1 3 3" />
@@ -746,8 +770,8 @@ new class extends Component
                 <p class="px-5 py-8 text-sm text-navy/70">No standards assigned.</p>
             @else
                 <div class="overflow-x-auto">
-                    <table class="ui-table">
-                        <thead class="bg-navy text-xs font-medium text-white">
+                    <table class="management-table w-full min-w-[640px]">
+                        <thead>
                             <tr>
                                 <th scope="col" class="px-5 py-3 font-medium">No.</th>
                                 <th scope="col" class="px-5 py-3 font-medium">Instrument Name</th>
@@ -755,9 +779,9 @@ new class extends Component
                                 <th scope="col" class="px-5 py-3 font-medium">Serial Number</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-white/70">
+                        <tbody>
                             @foreach ($this->assignedStandards() as $assignment)
-                                <tr wire:key="detail-standard-{{ $assignment->instrument_type_standard_assignment_id }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec]">
+                                <tr wire:key="detail-standard-{{ $assignment->instrument_type_standard_assignment_id }}">
                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ $assignment->assignment_order }}</td>
                                     <td class="px-5 py-3.5 font-medium text-navy">{{ filled($assignment->instrumentName()) ? $assignment->instrumentName() : '—' }}</td>
                                     <td class="px-5 py-3.5 text-navy">{{ filled($assignment->typeSpecification()) ? $assignment->typeSpecification() : '—' }}</td>
@@ -770,8 +794,8 @@ new class extends Component
             @endif
         </section>
 
-        <section class="overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-[0_16px_32px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="calibration-history-heading">
-            <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <section data-instrument-detail-panel class="ui-card overflow-hidden" aria-labelledby="calibration-history-heading">
+            <div class="flex flex-col gap-3 border-b border-line/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <h2 id="calibration-history-heading" class="text-base font-semibold tracking-tight text-navy">Calibration History</h2>
                 @if ($this->currentInstrumentType() !== null)
                     <a
@@ -780,7 +804,7 @@ new class extends Component
                             'instrument_id' => $this->instrumentId,
                             'instrument_type_id' => $this->instrumentTypeId,
                         ]) }}"
-                        class="ui-button-primary shrink-0 gap-2"
+                        class="ui-button-export shrink-0 gap-2"
                     >
                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7" />
@@ -796,8 +820,8 @@ new class extends Component
                 <p class="px-5 py-8 text-sm text-navy/70">No calibration history found.</p>
             @else
                 <div class="overflow-x-auto">
-                    <table class="ui-table">
-                        <thead class="bg-navy text-xs font-medium text-white">
+                    <table class="management-table w-full min-w-[560px]">
+                        <thead>
                             <tr>
                                 <th scope="col" class="px-5 py-3 font-medium">Calibration Date</th>
                                 <th scope="col" class="px-5 py-3 font-medium">Calibration Due</th>
@@ -805,9 +829,9 @@ new class extends Component
                                 <th scope="col" class="px-5 py-3 font-medium">Remarks</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-white/70">
+                        <tbody>
                             @foreach ($this->history as $calibration)
-                                <tr wire:key="calibration-{{ $calibration['id'] }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec] hover:bg-[#edf4fa]">
+                                <tr wire:key="calibration-{{ $calibration['id'] }}">
                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ $calibration['date'] }}</td>
                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ $calibration['due'] }}</td>
                                     <td class="px-5 py-3.5">
@@ -831,6 +855,7 @@ new class extends Component
                 @endif
             @endif
         </section>
+        </div>
     </div>
 
     <div
@@ -839,37 +864,37 @@ new class extends Component
         x-transition:enter="transition ease-out duration-200"
         x-transition:enter-start="opacity-0"
         x-transition:enter-end="opacity-100"
-        x-transition:leave="transition ease-in duration-180"
+        x-transition:leave="transition ease-in duration-[160ms]"
         x-transition:leave-start="opacity-100"
         x-transition:leave-end="opacity-0"
-        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/40 px-4 py-8 sm:items-center"
+        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 motion-reduce:transition-none sm:items-center"
         role="presentation"
         x-on:click.self="requestCloseIdentityModal()"
     >
         <div
             x-show="editingIdentity"
-            x-transition:enter="transition ease-out duration-200"
-            x-transition:enter-start="scale-95 opacity-0"
-            x-transition:enter-end="scale-100 opacity-100"
-            x-transition:leave="transition ease-in duration-180"
-            x-transition:leave-start="scale-100 opacity-100"
-            x-transition:leave-end="scale-95 opacity-0"
-            class="w-full max-w-4xl overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-2xl motion-reduce:transition-none"
+            x-transition:enter="transition ease-out duration-[220ms]"
+            x-transition:enter-start="translate-y-2 opacity-0"
+            x-transition:enter-end="translate-y-0 opacity-100"
+            x-transition:leave="transition ease-in duration-[160ms]"
+            x-transition:leave-start="translate-y-0 opacity-100"
+            x-transition:leave-end="translate-y-2 opacity-0"
+            class="w-full max-w-4xl overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-24px_rgb(15_23_42/0.42)] motion-reduce:transition-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="edit-identity-modal-heading"
             data-identity-modal
             x-on:click.stop
         >
-            <x-modal-header icon="pencil">
+            <x-modal-header icon="pencil" variant="light">
                 <x-slot:title>
-                    <h2 id="edit-identity-modal-heading" class="text-base font-semibold tracking-tight text-white">Edit Instrument Identity</h2>
+                    <h2 id="edit-identity-modal-heading" class="text-base font-semibold tracking-tight text-navy">Edit Instrument Identity</h2>
                 </x-slot:title>
                 <x-slot:subtitle>
-                    <p class="mt-1 text-sm text-white/80">Update instrument and type details.</p>
+                    <p class="mt-1 text-sm text-muted">Update instrument and type details.</p>
                 </x-slot:subtitle>
                 <x-slot:close>
-                    <button type="button" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white" aria-label="Close" x-on:click="requestCloseIdentityModal()">&times;</button>
+                    <button type="button" class="grid size-9 shrink-0 place-items-center rounded-lg text-xl leading-none text-muted transition-colors hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-reduce:transition-none" aria-label="Close" x-on:click="requestCloseIdentityModal()">&times;</button>
                 </x-slot:close>
             </x-modal-header>
 
@@ -973,9 +998,9 @@ new class extends Component
                     </div>
                 </div>
 
-                <div class="mt-6 flex flex-wrap items-center gap-3 border-t border-brand/20 pt-4">
-                    <button type="submit" class="ui-button-primary" wire:loading.attr="disabled" wire:target="prepareIdentityUpdate">Save Identity</button>
+                <div class="-mx-5 -mb-5 mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-line/80 bg-white px-5 py-4">
                     <button type="button" class="ui-button-secondary" x-on:click="requestCloseIdentityModal()">Cancel</button>
+                    <button type="submit" class="ui-button-export" wire:loading.attr="disabled" wire:target="prepareIdentityUpdate">Save Identity</button>
                 </div>
             </form>
         </div>

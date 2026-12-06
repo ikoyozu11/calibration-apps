@@ -67,6 +67,11 @@ class CompleteCalibrationSessionException extends RuntimeException implements Sh
         return new self('Required calibration activity needs at least one activity.');
     }
 
+    public static function missingRequiredResume(): self
+    {
+        return new self('A meaningful calibration resume is required before complete.');
+    }
+
     public static function unconfirmedEnvironment(): self
     {
         return new self('Environment requires explicit configuration confirmation before complete.');
@@ -120,5 +125,15 @@ class CompleteCalibrationSessionException extends RuntimeException implements Sh
     public static function invalidActivePdfCount(): self
     {
         return new self('External complete requires exactly one active vendor PDF.');
+    }
+
+    public static function missingRequiredVendor(): self
+    {
+        return new self('A meaningful external calibration vendor is required before complete.');
+    }
+
+    public static function missingRequiredExternalResume(): self
+    {
+        return new self('A meaningful external calibration resume is required before complete.');
     }
 }

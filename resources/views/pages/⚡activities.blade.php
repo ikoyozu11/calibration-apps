@@ -298,10 +298,10 @@ new class extends Component
 >
     <x-management-shell active="activities">
 
-        <section class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="activity-master-heading">
+        <section data-management-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="activity-master-heading">
             <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <h2 id="activity-master-heading" class="text-base font-semibold tracking-tight text-navy">Activity Master</h2>
-                <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div data-management-toolbar class="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <label for="activity-master-search" class="sr-only">Search by name or activity code</label>
                     <input id="activity-master-search" type="search" wire:model.live.debounce.300ms="search" maxlength="100" class="ui-input" placeholder="Name or activity code">
                     @can('masterdata.manage')
@@ -318,7 +318,7 @@ new class extends Component
             @if ($this->activities()->isEmpty())
                 <p class="px-5 py-8 text-sm text-navy/70">No activities found.</p>
             @else
-                <div class="overflow-x-auto">
+                <div data-management-table class="overflow-x-auto">
                     <table class="management-table">
                         <thead>
                             <tr>
@@ -396,37 +396,37 @@ new class extends Component
         x-transition:enter="transition ease-out duration-200"
         x-transition:enter-start="opacity-0"
         x-transition:enter-end="opacity-100"
-        x-transition:leave="transition ease-in duration-180"
+        x-transition:leave="transition ease-in duration-[160ms]"
         x-transition:leave-start="opacity-100"
         x-transition:leave-end="opacity-0"
-        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/40 px-4 py-8 sm:items-center"
+        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 sm:items-center motion-reduce:transition-none"
         role="presentation"
         x-on:click.self="requestCloseActivityModal()"
     >
         <div
             x-show="activityModalOpen"
-            x-transition:enter="transition ease-out duration-200"
-            x-transition:enter-start="scale-95 opacity-0"
-            x-transition:enter-end="scale-100 opacity-100"
-            x-transition:leave="transition ease-in duration-180"
-            x-transition:leave-start="scale-100 opacity-100"
-            x-transition:leave-end="scale-95 opacity-0"
-            class="w-full max-w-xl overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-2xl motion-reduce:transition-none"
+            x-transition:enter="transition ease-out duration-[220ms]"
+            x-transition:enter-start="translate-y-2 opacity-0"
+            x-transition:enter-end="translate-y-0 opacity-100"
+            x-transition:leave="transition ease-in duration-[160ms]"
+            x-transition:leave-start="translate-y-0 opacity-100"
+            x-transition:leave-end="translate-y-2 opacity-0"
+            class="w-full max-w-[560px] overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-24px_rgb(15_23_42/0.42)] motion-reduce:transition-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="activity-master-modal-heading"
             data-activity-master-modal
             x-on:click.stop
         >
-            <x-modal-header icon="{{ $editingActivityId !== null ? 'pencil' : 'plus' }}">
+            <x-modal-header icon="{{ $editingActivityId !== null ? 'pencil' : 'plus' }}" variant="light">
                 <x-slot:title>
-                    <h2 id="activity-master-modal-heading" class="text-base font-semibold tracking-tight text-white" x-text="editingActivityId !== null ? 'Edit Activity' : 'Add New Activity'"></h2>
+                    <h2 id="activity-master-modal-heading" class="text-base font-semibold tracking-tight text-navy" x-text="editingActivityId !== null ? 'Edit Activity' : 'Add New Activity'"></h2>
                 </x-slot:title>
                 <x-slot:subtitle>
-                    <p class="mt-1 text-sm text-white/80" x-text="editingActivityId !== null ? 'Update the selected activity information.' : 'Create a new activity in the Activity Master.'"></p>
+                    <p class="mt-1 text-sm text-muted" x-text="editingActivityId !== null ? 'Update the selected activity information.' : 'Create a new activity in the Activity Master.'"></p>
                 </x-slot:subtitle>
                 <x-slot:close>
-                    <button type="button" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white" aria-label="Close" x-on:click="requestCloseActivityModal()">&times;</button>
+                    <button type="button" class="grid size-9 shrink-0 place-items-center rounded-lg text-xl leading-none text-muted transition hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-reduce:transition-none" aria-label="Close" x-on:click="requestCloseActivityModal()">&times;</button>
                 </x-slot:close>
             </x-modal-header>
 
@@ -437,9 +437,9 @@ new class extends Component
                     @error('activityName') <p class="ui-error">{{ $message }}</p> @enderror
                 </div>
 
-                <div class="mt-6 flex flex-wrap items-center gap-3 border-t border-brand/20 pt-4">
-                    <button type="submit" class="ui-button-primary" wire:loading.attr="disabled" wire:target="prepareActivitySave" x-text="editingActivityId !== null ? 'Save Changes' : 'Save Activity'"></button>
+                <div class="-mx-5 -mb-5 mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-line/80 bg-white px-5 py-4">
                     <button type="button" class="ui-button-secondary" x-on:click="requestCloseActivityModal()">Cancel</button>
+                    <button type="submit" class="ui-button-export" wire:loading.attr="disabled" wire:target="prepareActivitySave" x-text="editingActivityId !== null ? 'Save Changes' : 'Save Activity'"></button>
                 </div>
             </form>
         </div>

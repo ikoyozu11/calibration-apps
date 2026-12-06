@@ -32,8 +32,8 @@ function entryUiSave(string $columnKey, string $value, int $testPointId = 11, in
     $key = CalibrationSessionDetailPresenter::resultCellKey($scopeId, $testPointId, $columnKey);
 
     return calibrationSessionPinningUiPage()
-        ->set('resultInputs', [$key => $value])
-        ->call('saveTestResult', $scopeId, $testPointId, $columnKey);
+        ->set('resultInputs.'.$key, $value)
+        ->call('saveChanges');
 }
 
 function entryUiCell(string $columnKey, int $testPointId = 11): ?object
@@ -64,7 +64,7 @@ it('lets an administrator edit pinned test components', function () {
 
     entryUiSave('reading', '12.25')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(entryUiCell('reading')?->numeric_value)->toBe('12.25')
         ->and(entryUiCell('reading')?->value_source)->toBe('engineer')
@@ -81,8 +81,7 @@ it('asks for confirmation before clearing an existing test result', function () 
         ->assertHasNoErrors()
         ->set('resultInputs.'.$key, '')
         ->call('requestSaveTestResult', 8, 11, 'reading')
-        ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-confirm-test-result-clear');
+        ->assertHasErrors(['saveTestResult' => 'Use Save Changes to persist internal calibration updates.']);
 
     expect(entryUiCell('reading')?->numeric_value)->toBe('12.25');
 });
@@ -137,7 +136,7 @@ it('rejects result editing on an external session', function () {
         ->assertDontSee('requestSaveTestResult');
 
     entryUiSave('reading', '1')
-        ->assertHasErrors(['resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading') => RecordCalibrationTestResultException::unsupportedCalibrationMethod()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => 'Only an in-progress internal calibration session can save these changes.']);
 
     expect(DB::table('calibration_result_value')->count())->toBe(0);
 });
@@ -154,7 +153,7 @@ it('keeps completed sessions read-only', function () {
         ->assertDontSee('requestSaveTestResult');
 
     entryUiSave('reading', '1')
-        ->assertHasErrors(['resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading') => RecordCalibrationTestResultException::invalidSessionStatus()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => 'Only an in-progress internal calibration session can save these changes.']);
 
     expect(DB::table('calibration_result_value')->count())->toBe(0);
 });
@@ -171,7 +170,7 @@ it('keeps cancelled sessions read-only', function () {
         ->assertDontSee('requestSaveTestResult');
 
     entryUiSave('reading', '1')
-        ->assertHasErrors(['resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading') => RecordCalibrationTestResultException::invalidSessionStatus()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => 'Only an in-progress internal calibration session can save these changes.']);
 
     expect(DB::table('calibration_result_value')->count())->toBe(0);
 });
@@ -182,7 +181,7 @@ it('allows result editing when the test profile requirement is not configured', 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
         ->assertDontSee('Resolve Requirement')
-        ->assertSee('requestSaveTestResult');
+        ->assertSee('Save Changes');
 
     entryUiSave('reading', '1')
         ->assertHasNoErrors();
@@ -256,8 +255,10 @@ it('keeps an invalid snapshot unavailable and rejects writes', function () {
         ->assertSee('This Test Table snapshot is unavailable.')
         ->assertDontSee('requestSaveTestResult');
 
-    entryUiSave('reading', '1')
-        ->assertHasErrors(['resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading') => RecordCalibrationTestResultException::unsupportedSchemaVersion()->getMessage()]);
+    calibrationSessionPinningUiPage()
+        ->set('resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading'), '1')
+        ->call('saveTestResult', 8, 11, 'reading')
+        ->assertHasErrors(['saveTestResult' => 'Use Save Changes to persist internal calibration updates.']);
 });
 
 it('keeps a legacy snapshot read-only', function () {
@@ -286,8 +287,10 @@ it('keeps template values read-only and rejects template writes', function () {
         ->assertOk()
         ->assertSee('100.5');
 
-    entryUiSave('nominal', '1')
-        ->assertHasErrors(['resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'nominal') => RecordCalibrationTestResultException::templateColumnNotEditable()->getMessage()]);
+    calibrationSessionPinningUiPage()
+        ->set('resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'nominal'), '1')
+        ->call('saveTestResult', 8, 11, 'nominal')
+        ->assertHasErrors(['saveTestResult' => 'Use Save Changes to persist internal calibration updates.']);
 
     expect(DB::table('calibration_result_value')->where('column_key', 'nominal')->count())->toBe(0);
 });
@@ -337,10 +340,10 @@ it('calculates and persists configured standard-minus-reading correction', funct
 it('rejects direct writes to configured standard-minus-reading correction', function () {
     entryUiArrange();
 
-    entryUiSave('correction', '1')
-        ->assertHasErrors([
-            'resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'correction') => RecordCalibrationTestResultException::calculatedColumnNotEditable()->getMessage(),
-        ]);
+    calibrationSessionPinningUiPage()
+        ->set('resultInputs.'.CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'correction'), '1')
+        ->call('saveTestResult', 8, 11, 'correction')
+        ->assertHasErrors(['saveTestResult' => 'Use Save Changes to persist internal calibration updates.']);
 });
 
 it('saves numeric text and duration values and can update them', function () {
@@ -368,7 +371,7 @@ it('clears a previously recorded required cell during in progress', function () 
 
     entryUiSave('reading', '')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(entryUiCell('reading'))->toBeNull()
         ->and(DB::table('calibration_test_result')->count())->toBe(0)
@@ -391,10 +394,10 @@ it('reloads the persisted value after a successful save', function () {
     $key = CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading');
 
     calibrationSessionPinningUiPage()
-        ->set('resultInputs', [$key => '12.2500'])
-        ->call('saveTestResult', 8, 11, 'reading')
+        ->set('resultInputs.'.$key, '12.2500')
+        ->call('saveChanges')
         ->assertSet('resultInputs.'.$key, '12.2500')
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
@@ -503,7 +506,7 @@ it('keeps pinning and requirement resolution available beside result entry', fun
 
     calibrationSessionPinningUiPage()
         ->set('resultInputs', [$key => '7.5'])
-        ->call('saveTestResult', $scopeId, 2001, 'reading')
+        ->call('saveChanges')
         ->assertHasNoErrors();
 
     expect(entryUiCell('reading', 2001)?->numeric_value)->toBe('7.5');

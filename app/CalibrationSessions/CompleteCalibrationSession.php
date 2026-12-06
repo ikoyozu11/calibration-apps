@@ -6,24 +6,26 @@ use App\Certificates\IssueInternalCertificate;
 use App\Models\Calibration;
 use App\Models\EnvironmentParameter;
 use App\Models\InstrumentTypeRequirement;
+use App\Models\TestProfileVersion;
 use DateTimeImmutable;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Completes one in-progress calibration session.
  *
  * Dates come from the caller. There is no domain actor and no completion
- * reason. External completion requires exactly one active vendor PDF row and
- * does not read the file. Internal completion mirrors
+ * reason. External completion requires one meaningful vendor, one meaningful
+ * resume, and exactly one active vendor PDF row; it does not read the file.
+ * Internal completion mirrors
  * calibration_session_assert_complete for typed environment values and
  * schema version 2 result cells. Configuration confirmation is not a
  * complete gate; required Temperature and Relative Humidity values still
- * block complete. Activity is optional for every internal complete and
- * existing activity snapshots are not rewritten. PostgreSQL
- * Activity remains optional during completion, including for legacy
- * snapshots whose stored mode is required. SQLite compiles
+ * block complete. Internal completion requires at least one persisted
+ * activity and a meaningful resume, while existing activity snapshots are
+ * not rewritten. SQLite compiles
  * lockForUpdate() without the PostgreSQL completion trigger or a real
  * row lock.
  */
@@ -39,6 +41,7 @@ class CompleteCalibrationSession
         string $calibrationDate,
         string $calibrationDue,
         Connection $connection,
+        ?string $baselineToken = null,
     ): void {
         $connection = $this->sessionConnection->resolve($connection);
 
@@ -54,7 +57,7 @@ class CompleteCalibrationSession
         }
 
         try {
-            $connection->transaction(function () use ($connection, $calibrationId, $calibrationDate, $calibrationDue): void {
+            $connection->transaction(function () use ($connection, $calibrationId, $calibrationDate, $calibrationDue, $baselineToken): void {
                 $calibration = $connection->table('calibration')
                     ->where('calibration_id', $calibrationId)
                     ->lockForUpdate()
@@ -68,6 +71,20 @@ class CompleteCalibrationSession
                     throw CompleteCalibrationSessionException::invalidSessionStatus();
                 }
 
+                if ($baselineToken !== null) {
+                    $baseline = app(SaveCalibrationSessionChanges::class)->decodeBaseline($baselineToken);
+
+                    if ($baseline === null) {
+                        throw SaveCalibrationSessionChangesException::invalidBaseline();
+                    }
+
+                    app(SaveCalibrationSessionChanges::class)->assertBaselineWithinTransaction(
+                        $connection,
+                        $calibrationId,
+                        $baseline,
+                    );
+                }
+
                 $this->assertFrozenIdentity($calibration);
 
                 $method = (string) $calibration->calibration_method;
@@ -77,6 +94,7 @@ class CompleteCalibrationSession
                 }
 
                 if ($method === Calibration::METHOD_EXTERNAL) {
+                    $this->assertExternal($calibration);
                     $this->assertOneActiveDocument($connection, $calibrationId);
                 } else {
                     $this->assertInternal($connection, $calibration);
@@ -105,6 +123,125 @@ class CompleteCalibrationSession
             $this->internalCertificate->cleanupLastArtifact();
 
             throw $exception;
+        }
+    }
+
+    public function isReady(
+        int $calibrationId,
+        string $calibrationDate,
+        string $calibrationDue,
+        Connection $connection,
+    ): bool {
+        try {
+            $calibrationDate = $this->canonicalDate($calibrationDate);
+            $calibrationDue = $this->canonicalDate($calibrationDue);
+
+            if ($calibrationDue < $calibrationDate) {
+                return false;
+            }
+
+            $connection = $this->sessionConnection->resolve($connection);
+
+            return $connection->transaction(function () use ($connection, $calibrationId): bool {
+                $calibration = $connection->table('calibration')
+                    ->where('calibration_id', $calibrationId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($calibration === null
+                    || $calibration->session_status !== Calibration::STATUS_IN_PROGRESS
+                    || $calibration->calibration_method !== Calibration::METHOD_INTERNAL
+                ) {
+                    return false;
+                }
+
+                $this->assertFrozenIdentity($calibration);
+                $this->assertInternal($connection, $calibration);
+
+                return true;
+            });
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Return the first authoritative completion blocker without changing data.
+     *
+     * @return list<string>
+     */
+    public function completionBlockers(
+        int $calibrationId,
+        string $calibrationDate,
+        string $calibrationDue,
+        Connection $connection,
+    ): array {
+        $readiness = $this->completionReadiness($calibrationId, $calibrationDate, $calibrationDue, $connection);
+
+        return $readiness['state'] === 'blocked'
+            ? $readiness['blockers']
+            : ($readiness['state'] === 'technical' ? ['Completion requirements could not be verified.'] : []);
+    }
+
+    /**
+     * Evaluate completion without changing persistent data.
+     *
+     * @return array{state: 'ready'|'blocked'|'technical', blockers: list<string>}
+     */
+    public function completionReadiness(
+        int $calibrationId,
+        string $calibrationDate,
+        string $calibrationDue,
+        Connection $connection,
+    ): array {
+        try {
+            $calibrationDate = $this->canonicalDate($calibrationDate);
+            $calibrationDue = $this->canonicalDate($calibrationDue);
+
+            if ($calibrationDue < $calibrationDate) {
+                return [
+                    'state' => 'blocked',
+                    'blockers' => ['Calibration Date and Calibration Due'],
+                ];
+            }
+
+            $connection = $this->sessionConnection->resolve($connection);
+
+            $connection->transaction(function () use ($connection, $calibrationId): void {
+                $calibration = $connection->table('calibration')
+                    ->where('calibration_id', $calibrationId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($calibration === null) {
+                    throw CompleteCalibrationSessionException::missingCalibration();
+                }
+
+                if ($calibration->session_status !== Calibration::STATUS_IN_PROGRESS) {
+                    throw CompleteCalibrationSessionException::invalidSessionStatus();
+                }
+
+                if ($calibration->calibration_method !== Calibration::METHOD_INTERNAL) {
+                    throw CompleteCalibrationSessionException::unsupportedMethod();
+                }
+
+                $this->assertFrozenIdentity($calibration);
+                $this->assertInternal($connection, $calibration);
+            });
+
+            return ['state' => 'ready', 'blockers' => []];
+        } catch (CompleteCalibrationSessionException $exception) {
+            return ['state' => 'blocked', 'blockers' => [$this->blockerLabel($exception)]];
+        } catch (Throwable $exception) {
+            Log::error('Calibration completion readiness verification failed.', [
+                'calibration_id' => $calibrationId,
+                'exception' => get_class($exception),
+                'message' => $exception->getMessage(),
+                'source_file' => basename($exception->getFile()),
+                'source_line' => $exception->getLine(),
+            ]);
+
+            return ['state' => 'technical', 'blockers' => []];
         }
     }
 
@@ -174,9 +311,8 @@ class CompleteCalibrationSession
         $this->assertInternalProvider($connection, $calibration);
         $modes = $this->effectiveModes($snapshots, (string) $calibration->calibration_method);
 
-        $usageCount = ($modes[InstrumentTypeRequirement::CATEGORY_STANDARDS] ?? null) === InstrumentTypeRequirement::MODE_REQUIRED
-            ? $this->lockedCount($connection, 'calibration_standard_usage', $calibrationId, 'calibration_standard_usage_id')
-            : null;
+        $usageCount = $this->lockedCount($connection, 'calibration_standard_usage', $calibrationId, 'calibration_standard_usage_id');
+        $activityCount = $this->lockedCount($connection, 'calibration_activity', $calibrationId, 'calibration_activity_id');
 
         $parameters = $connection->table('calibration_environment_parameter_snapshot')
             ->where('calibration_id', $calibrationId)
@@ -198,9 +334,21 @@ class CompleteCalibrationSession
         $results = $this->fullyPinned($scopes)->isNotEmpty()
             ? $this->lockedResults($connection, $scopes)
             : ['results' => new Collection, 'values' => new Collection];
+        $testProfileApplicable = $this->hasApplicableTestProfile(
+            $connection,
+            (int) $calibration->instrument_type_id,
+        );
 
         if ($usageCount === 0) {
             throw CompleteCalibrationSessionException::missingRequiredStandards();
+        }
+
+        if ($activityCount === 0) {
+            throw CompleteCalibrationSessionException::missingRequiredActivity();
+        }
+
+        if ($this->blank($calibration->resume ?? null)) {
+            throw CompleteCalibrationSessionException::missingRequiredResume();
         }
 
         $this->assertTestProfile(
@@ -208,6 +356,7 @@ class CompleteCalibrationSession
             $scopes,
             $results['results'],
             $results['values'],
+            $testProfileApplicable,
         );
         $this->assertEnvironment(
             $snapshots->first(fn (object $snapshot): bool => $snapshot->requirement_category === InstrumentTypeRequirement::CATEGORY_ENVIRONMENT),
@@ -215,6 +364,17 @@ class CompleteCalibrationSession
             $parameters,
             $environmentValues,
         );
+    }
+
+    private function assertExternal(object $calibration): void
+    {
+        if ($this->blank($calibration->external_vendor_name ?? null)) {
+            throw CompleteCalibrationSessionException::missingRequiredVendor();
+        }
+
+        if ($this->blank($calibration->resume ?? null)) {
+            throw CompleteCalibrationSessionException::missingRequiredExternalResume();
+        }
     }
 
     private function assertInternalProvider(Connection $connection, object $calibration): void
@@ -235,6 +395,24 @@ class CompleteCalibrationSession
         ) {
             throw CompleteCalibrationSessionException::missingInternalProvider();
         }
+    }
+
+    private function hasApplicableTestProfile(Connection $connection, int $instrumentTypeId): bool
+    {
+        if ($instrumentTypeId < 1) {
+            return false;
+        }
+
+        $profileIds = $connection->table('test_profile')
+            ->where('instrument_type_id', $instrumentTypeId)
+            ->whereNull('archived_at')
+            ->pluck('test_profile_id');
+
+        return $profileIds->isNotEmpty()
+            && $connection->table('test_profile_version')
+                ->whereIn('test_profile_id', $profileIds)
+                ->where('status', TestProfileVersion::STATUS_ACTIVE)
+                ->exists();
     }
 
     /**
@@ -283,6 +461,7 @@ class CompleteCalibrationSession
             ->where('calibration_id', $calibrationId)
             ->orderBy($orderColumn)
             ->lockForUpdate()
+            ->get()
             ->count();
     }
 
@@ -322,11 +501,16 @@ class CompleteCalibrationSession
      * @param  Collection<int, object>  $results
      * @param  Collection<int, object>  $values
      */
-    private function assertTestProfile(string $mode, Collection $scopes, Collection $results, Collection $values): void
-    {
+    private function assertTestProfile(
+        string $mode,
+        Collection $scopes,
+        Collection $results,
+        Collection $values,
+        bool $testProfileApplicable,
+    ): void {
         $pinned = $this->fullyPinned($scopes);
 
-        if ($mode === InstrumentTypeRequirement::MODE_REQUIRED && $pinned->isEmpty()) {
+        if (($mode === InstrumentTypeRequirement::MODE_REQUIRED || $testProfileApplicable) && $pinned->isEmpty()) {
             throw CompleteCalibrationSessionException::missingRequiredPin();
         }
 
@@ -584,6 +768,24 @@ class CompleteCalibrationSession
     private function blank(mixed $value): bool
     {
         return ! is_string($value) || trim($value) === '';
+    }
+
+    private function blockerLabel(CompleteCalibrationSessionException $exception): string
+    {
+        return match ($exception->getMessage()) {
+            CompleteCalibrationSessionException::missingRequiredStandards()->getMessage() => 'Standards Used',
+            CompleteCalibrationSessionException::missingRequiredActivity()->getMessage() => 'Activity',
+            CompleteCalibrationSessionException::missingRequiredResume()->getMessage() => 'Resume',
+            CompleteCalibrationSessionException::missingRequiredPin()->getMessage() => 'Test Components',
+            CompleteCalibrationSessionException::incompleteEnvironment()->getMessage(),
+            CompleteCalibrationSessionException::missingFrozenTemperatureMeasurement()->getMessage(),
+            CompleteCalibrationSessionException::missingFrozenRelativeHumidityMeasurement()->getMessage(),
+            CompleteCalibrationSessionException::optionalFrozenTemperatureMeasurement()->getMessage(),
+            CompleteCalibrationSessionException::optionalFrozenRelativeHumidityMeasurement()->getMessage() => 'Environment',
+            CompleteCalibrationSessionException::invalidDates()->getMessage(),
+            CompleteCalibrationSessionException::dueBeforeCalibrationDate()->getMessage() => 'Calibration Date · Calibration Due',
+            default => $exception->getMessage(),
+        };
     }
 
     private function isAffirmative(mixed $value): bool

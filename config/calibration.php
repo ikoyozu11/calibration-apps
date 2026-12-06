@@ -1,6 +1,53 @@
 <?php
 
+$configuredMode = env('INSTRUMENTS_DESK_MODE');
+$legacyReadOnly = env('INSTRUMENTS_DESK_READ_ONLY');
+$productionDefault = env('APP_ENV', 'production') === 'production';
+
+$releaseMode = 'read_only';
+
+if ($legacyReadOnly !== null) {
+    $legacyValue = filter_var($legacyReadOnly, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+    if ($legacyValue === true) {
+        $releaseMode = 'read_only';
+    } elseif ($legacyValue === false && $configuredMode === null) {
+        $releaseMode = $productionDefault ? 'read_only' : 'operational';
+    } elseif ($legacyValue === null) {
+        $releaseMode = 'read_only';
+    }
+}
+
+if ($legacyReadOnly === null || filter_var($legacyReadOnly, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === false) {
+    if ($configuredMode !== null) {
+        $normalizedMode = strtolower(trim((string) $configuredMode));
+
+        if (in_array($normalizedMode, ['read_only', 'partial', 'operational'], true)) {
+            $releaseMode = $normalizedMode;
+        } else {
+            $releaseMode = 'read_only';
+        }
+    } elseif ($legacyReadOnly === null) {
+        $releaseMode = $productionDefault ? 'read_only' : 'operational';
+    }
+}
+
 return [
+
+    'timezone' => 'Asia/Jakarta',
+
+    /*
+    |--------------------------------------------------------------------------
+    | Soft Launch access mode
+    |--------------------------------------------------------------------------
+    |
+    | Production defaults to read-only unless the deployment explicitly
+    | configures an operational mode. Invalid values fail closed.
+    |
+    */
+
+    'mode' => $releaseMode,
+    'read_only' => $releaseMode === 'read_only',
 
     /*
     |--------------------------------------------------------------------------

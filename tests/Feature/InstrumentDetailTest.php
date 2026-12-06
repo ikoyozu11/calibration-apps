@@ -78,7 +78,7 @@ it('renders one instrument type identity', function () {
         ->assertSee('Manage Test Components')
         ->assertSee('Manage Standards')
         ->assertSee('View All')
-        ->assertSee('ui-button-manage')
+        ->assertSee('ui-button-export')
         ->assertSee('No calibration history found.');
 });
 

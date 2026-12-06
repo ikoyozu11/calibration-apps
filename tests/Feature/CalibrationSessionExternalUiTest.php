@@ -69,6 +69,25 @@ function externalUiDocuments(): Collection
     return DB::table('calibration_external_document')->orderBy('document_id')->get();
 }
 
+function externalUiSaveBaseline(
+    string $date = '2026-10-22',
+    string $due = '2027-10-22',
+    string $vendor = 'Acme Labs',
+    string $resume = 'Instrument is suitable for use.',
+): mixed {
+    externalUiMapActor();
+
+    return calibrationSessionPinningUiPage()
+        ->set('externalCertificatePdf', externalUiPdf())
+        ->set('externalVendorName', $vendor)
+        ->set('resume', $resume)
+        ->set('completionDate', $date)
+        ->set('completionDue', $due)
+        ->call('saveExternalChanges')
+        ->assertHasNoErrors()
+        ->assertSet('hasUnsavedChanges', false);
+}
+
 function externalUiUnsafeWrites(): RecordCalibrationSessionHttpConnection
 {
     return new RecordCalibrationSessionHttpConnection(
@@ -94,14 +113,24 @@ it('lets an administrator and an engineer save a vendor snapshot', function (App
 
     $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
         ->assertOk()
-        ->assertSee('External Calibration Vendor (Optional)')
-        ->assertSee('Save Vendor');
+        ->assertSee('External Calibration Vendor')
+        ->assertSee('Required')
+        ->assertSee('placeholder="Enter calibration vendor or laboratory name"', false)
+        ->assertSee('class="calibration-action-primary w-fit" data-external-pdf-picker', false)
+        ->assertSee('M7.5 18.25h9a4.25 4.25 0 0 0 .55-8.464', false)
+        ->assertDontSee('Save the dates before completing the external calibration.')
+        ->assertSee('Save Changes')
+        ->assertDontSee('Optional until DESIGN-10F.4B')
+        ->assertDontSee('Save Vendor');
 
     calibrationSessionPinningUiPage()
         ->set('externalVendorName', 'Acme Labs')
-        ->call('saveExternalVendor')
+        ->set('completionDate', '2026-10-22')
+        ->set('completionDue', '2027-10-22')
+        ->set('resume', 'Instrument is suitable for use.')
+        ->call('saveExternalChanges')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(externalUiRow()->external_vendor_name)->toBe('Acme Labs')
         ->and(externalUiRow()->calibration_provider_id)->toBeNull()
@@ -110,6 +139,73 @@ it('lets an administrator and an engineer save a vendor snapshot', function (App
     'administrator' => ApplicationRoleName::Administrator,
     'engineer' => ApplicationRoleName::Engineer,
 ]);
+
+it('presents external recording progress with concise status messages', function () {
+    externalUiArrange();
+    actingAsRole(ApplicationRoleName::Administrator);
+
+    $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
+        ->assertSee('Ready to record')
+        ->assertSee('Enter your calibration information to begin.')
+        ->assertDontSee('Complete the following before finalizing:');
+
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '2026-12-02')
+        ->set('completionDue', '2027-12-02')
+        ->set('externalVendorName', 'Acme Labs')
+        ->call('saveExternalChanges')
+        ->assertHasNoErrors();
+
+    expect(calibrationSessionPinningUiPage()->instance()->externalFormStatusTitle())
+        ->toBe('All changes saved')
+        ->and(calibrationSessionPinningUiPage()->instance()->externalFormStatusText())
+        ->toContain('Complete the following requirements before finalizing:');
+});
+
+it('saves external fields and a pending certificate through one action', function () {
+    externalUiArrange();
+    actingAsRole(ApplicationRoleName::Administrator);
+    externalUiMapActor();
+
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '2026-12-02')
+        ->set('completionDue', '2027-12-02')
+        ->set('externalVendorName', 'Acme Labs')
+        ->set('resume', 'Instrument is suitable for use.')
+        ->set('externalCertificatePdf', externalUiPdf('certificate.pdf'))
+        ->call('saveExternalChanges')
+        ->assertHasNoErrors()
+        ->assertDispatched('instruments-desk-calibration-saved')
+        ->assertDispatched('instruments-desk-external-pdf-saved');
+
+    $row = externalUiRow();
+    $document = externalUiDocuments()->sole();
+
+    expect($row->calibration_date)->toBe('2026-12-02')
+        ->and($row->calibration_due)->toBe('2027-12-02')
+        ->and($row->external_vendor_name)->toBe('Acme Labs')
+        ->and($row->resume)->toBe('Instrument is suitable for use.')
+        ->and($document->original_filename)->toBe('certificate.pdf')
+        ->and((int) $document->is_active)->toBe(1)
+        ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
+});
+
+it('saves valid external partial progress without a certificate', function () {
+    externalUiArrange();
+    actingAsRole(ApplicationRoleName::Administrator);
+
+    calibrationSessionPinningUiPage()
+        ->set('completionDate', '2026-12-02')
+        ->set('completionDue', '2027-12-02')
+        ->set('externalVendorName', 'Acme Labs')
+        ->call('saveExternalChanges')
+        ->assertHasNoErrors();
+
+    expect(externalUiRow()->calibration_date)->toBe('2026-12-02')
+        ->and(externalUiRow()->calibration_due)->toBe('2027-12-02')
+        ->and(externalUiRow()->external_vendor_name)->toBe('Acme Labs')
+        ->and(externalUiDocuments())->toHaveCount(0);
+});
 
 it('normalizes null, blank, whitespace, unicode, and overlength vendor values', function (?string $input, ?string $expected, ?string $error) {
     externalUiArrange(['external_vendor_name' => 'Prior']);
@@ -202,7 +298,7 @@ it('lets an administrator and an engineer upload a private vendor pdf', function
 
     $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
         ->assertOk()
-        ->assertSee('External Certificate PDF')
+        ->assertSee('External Certificate')
         ->assertSee('Choose a PDF certificate')
         ->assertSee('data-external-pdf-picker', false)
         ->assertSee('data-external-pdf-form', false)
@@ -211,7 +307,7 @@ it('lets an administrator and an engineer upload a private vendor pdf', function
         ->assertSee('data-external-pdf-progress', false)
         ->assertSee('data-external-pdf-progress-fill', false)
         ->assertSee('data-external-pdf-remove', false)
-        ->assertSee('Upload PDF');
+        ->assertSee('Choose PDF File');
 
     calibrationSessionPinningUiPage()
         ->set('tab', 'certificate')
@@ -220,9 +316,12 @@ it('lets an administrator and an engineer upload a private vendor pdf', function
         ->assertHasNoErrors()
         ->assertDispatched('instruments-desk-notification')
         ->assertSee('certificate.pdf')
-        ->assertSee('Active')
-        ->assertDontSee('data-external-pdf-form', false)
-        ->assertDontSee('Choose PDF File');
+        ->assertSee('Certificate saved')
+        ->assertSee('data-external-pdf-form', false)
+        ->assertSee('Replace PDF')
+        ->assertDontSee('certificate-pdf-preview', false)
+        ->assertDontSee('View Full PDF')
+        ->assertDontSee('Download PDF');
 
     $row = externalUiDocuments()->sole();
 
@@ -233,6 +332,27 @@ it('lets an administrator and an engineer upload a private vendor pdf', function
         ->and(Storage::disk('calibration_documents')->get($row->storage_path))->toBe($contents)
         ->and(Storage::disk('calibration_documents')->allFiles())->toHaveCount(1)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
+
+    DB::table('calibration')->where('calibration_id', 5)->update([
+        'session_status' => Calibration::STATUS_COMPLETED,
+    ]);
+
+    $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'detail']))
+        ->assertSee('Vendor Information')
+        ->assertSee('External Calibration Vendor')
+        ->assertDontSee('Internal Certificate')
+        ->assertDontSee('Generate Certificate');
+
+    $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'certificate']))
+        ->assertSee('certificate-pdf-preview', false)
+        ->assertSee('View Full PDF')
+        ->assertSee('Download PDF')
+        ->assertDontSee('Internal Certificate')
+        ->assertDontSee('Generate Certificate');
+
+    $this->get(route('calibrations.show', ['calibration' => 5, 'tab' => 'label']))
+        ->assertSee('Calibration Detail')
+        ->assertDontSee('Calibration Label');
 })->with([
     'administrator' => ApplicationRoleName::Administrator,
     'engineer' => ApplicationRoleName::Engineer,
@@ -363,8 +483,8 @@ it('removes the active pdf without deleting its file and reopens upload in the U
         ->and($removed->removed_at)->not->toBeNull()
         ->and((int) $removed->removed_by_user_id)->toBe(90)
         ->and(Storage::disk('calibration_documents')->exists($path))->toBeTrue()
-        ->and($page->html())->toContain('Removed')
         ->and($page->html())->toContain('Choose PDF File')
+        ->and($page->html())->not->toContain('certificate-pdf-preview')
         ->and($page->html())->not->toContain('Remove PDF');
 });
 
@@ -419,7 +539,7 @@ it('refuses an unsafe connection before a permanent pdf write', function () {
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
 });
 
-it('completes an external session with an active pdf and optional vendor', function (?string $vendor) {
+it('completes an external session with all required external values', function () {
     $this->freezeTime();
     externalUiArrange();
     actingAsRole(ApplicationRoleName::Administrator);
@@ -430,30 +550,28 @@ it('completes an external session with an active pdf and optional vendor', funct
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Complete External Calibration');
+        ->assertSee('Complete Calibration');
 
     expect(calibrationSessionPinningUiPage()->instance()->canCompleteExternalSession())->toBeTrue()
         ->and(calibrationSessionPinningUiPage()->html())->toContain('wire:submit="requestCompleteExternalSession"');
 
     $page = calibrationSessionPinningUiPage();
 
-    if ($vendor !== null) {
-        $page->set('externalVendorName', $vendor)->call('saveExternalVendor')->assertHasNoErrors();
-    }
-
     $page->set('externalCertificatePdf', externalUiPdf())
-        ->call('uploadExternalDocument')
+        ->set('externalVendorName', 'Acme Labs')
+        ->set('resume', 'Instrument is suitable for use.')
+        ->set('completionDate', '2026-10-22')
+        ->set('completionDue', '2027-10-22')
+        ->call('saveExternalChanges')
         ->assertHasNoErrors();
 
-    $page->set('completionDate', '2026-10-22')
-        ->set('completionDue', '2027-10-22')
-        ->call('completeExternalSession')
+    $page->call('completeExternalSession')
         ->assertHasNoErrors()
         ->assertDispatched('instruments-desk-terminal-success')
         ->assertDontSee('The calibration session has been completed.')
         ->assertDontSee('Save Vendor')
         ->assertDontSee('>Upload PDF</button>', false)
-        ->assertDontSee('>Complete External Calibration</button>', false);
+        ->assertDontSee('>Complete Calibration</button>', false);
 
     $row = externalUiRow();
 
@@ -462,12 +580,9 @@ it('completes an external session with an active pdf and optional vendor', funct
         ->and($row->calibration_due)->toBe('2027-10-22')
         ->and($row->completed_at)->not->toBeNull()
         ->and($row->certificate_number)->toBeNull()
-        ->and($row->external_vendor_name)->toBe($vendor)
+        ->and($row->external_vendor_name)->toBe('Acme Labs')
         ->and($row->calibration_provider_id)->toBeNull();
-})->with([
-    'null vendor' => [null],
-    'recorded vendor' => ['Acme Labs'],
-]);
+});
 
 it('lets an engineer complete an eligible external session', function () {
     $this->freezeTime();
@@ -480,17 +595,19 @@ it('lets an engineer complete an eligible external session', function () {
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Complete External Calibration');
+        ->assertSee('Complete Calibration');
 
     expect(calibrationSessionPinningUiPage()->instance()->canCompleteExternalSession())->toBeTrue()
         ->and(calibrationSessionPinningUiPage()->html())->toContain('wire:submit="requestCompleteExternalSession"');
 
     calibrationSessionPinningUiPage()
         ->set('externalCertificatePdf', externalUiPdf())
-        ->call('uploadExternalDocument')
-        ->assertHasNoErrors()
+        ->set('externalVendorName', 'Acme Labs')
+        ->set('resume', 'Instrument is suitable for use.')
         ->set('completionDate', '2026-10-22')
         ->set('completionDue', '2027-10-22')
+        ->call('saveExternalChanges')
+        ->assertHasNoErrors()
         ->call('completeExternalSession')
         ->assertHasNoErrors();
 
@@ -510,7 +627,7 @@ it('keeps external complete read-only for a viewer', function () {
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertDontSee('Complete External Calibration');
+        ->assertDontSee('Complete Calibration');
 
     expect(calibrationSessionPinningUiPage()->instance()->canCompleteExternalSession())->toBeFalse()
         ->and(calibrationSessionPinningUiPage()->html())->not->toContain('wire:submit="completeExternalSession"');
@@ -549,7 +666,7 @@ it('denies external complete when session.complete is denied even if session.rec
 
         $this->get(route('calibrations.show', 5))
             ->assertOk()
-            ->assertDontSee('Complete External Calibration');
+            ->assertDontSee('Complete Calibration');
 
         expect(calibrationSessionPinningUiPage()->instance()->canCompleteExternalSession())->toBeFalse()
             ->and(calibrationSessionPinningUiPage()->html())->not->toContain('wire:submit="completeExternalSession"');
@@ -582,26 +699,35 @@ it('cannot complete an external session without an active pdf or valid dates', f
     externalUiFreezeLocation();
     $page = calibrationSessionPinningUiPage();
 
-    if ($withPdf) {
-        $page->set('externalCertificatePdf', externalUiPdf())->call('uploadExternalDocument')->assertHasNoErrors();
-    }
-
-    $page->set('completionDate', $date)
-        ->set('completionDue', $due)
-        ->call('completeExternalSession');
-
-    if ($errorKey !== null && $message !== null) {
-        $page->assertHasErrors([$errorKey => $message]);
+    if (! $withPdf) {
+        $page
+            ->set('externalVendorName', 'Acme Labs')
+            ->set('resume', 'Instrument is suitable for use.')
+            ->set('completionDate', $date)
+            ->set('completionDue', $due)
+            ->call('saveExternalChanges')
+            ->assertHasNoErrors()
+            ->call('completeExternalSession')
+            ->assertHasErrors(['completeExternalSession' => CompleteCalibrationSessionException::invalidActivePdfCount()->getMessage()]);
+    } else {
+        $page
+            ->set('externalCertificatePdf', externalUiPdf())
+            ->set('externalVendorName', 'Acme Labs')
+            ->set('resume', 'Instrument is suitable for use.')
+            ->set('completionDate', $date)
+            ->set('completionDue', $due)
+            ->call('saveExternalChanges')
+            ->assertHasErrors(['saveExternalChanges' => $message]);
     }
 
     expect(externalUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and(externalUiRow()->certificate_number)->toBeNull();
 })->with([
     'missing pdf' => ['2026-10-22', '2027-10-22', 'completeExternalSession', CompleteCalibrationSessionException::invalidActivePdfCount()->getMessage(), false],
-    'missing date' => ['', '2027-10-22', 'completionDate', 'Calibration Date is required.', true],
-    'missing due' => ['2026-10-22', '', 'completionDue', 'Calibration Due is required.', true],
-    'invalid date' => ['22-10-2026', '2027-10-22', 'completeExternalSession', CompleteCalibrationSessionException::invalidDates()->getMessage(), true],
-    'due before date' => ['2026-10-22', '2026-10-21', 'completeExternalSession', CompleteCalibrationSessionException::dueBeforeCalibrationDate()->getMessage(), true],
+    'missing date' => ['', '2027-10-22', 'saveExternalChanges', 'Calibration Date and Calibration Due must both be empty or valid dates.', true],
+    'missing due' => ['2026-10-22', '', 'saveExternalChanges', 'Calibration Date and Calibration Due must both be empty or valid dates.', true],
+    'invalid date' => ['22-10-2026', '2027-10-22', 'saveExternalChanges', 'Calibration Date and Calibration Due must both be empty or valid dates.', true],
+    'due before date' => ['2026-10-22', '2026-10-21', 'saveExternalChanges', 'Calibration Due cannot be earlier than Calibration Date.', true],
 ]);
 
 it('asks for confirmation before completing an external session', function () {
@@ -620,18 +746,13 @@ it('rejects a repeated external complete and keeps the session read-only', funct
     externalUiMapActor();
     externalUiFreezeLocation();
 
-    $page = calibrationSessionPinningUiPage();
-    $page->set('externalCertificatePdf', externalUiPdf())->call('uploadExternalDocument')->assertHasNoErrors();
-    $page->set('completionDate', '2026-10-22')
-        ->set('completionDue', '2027-10-22')
-        ->call('completeExternalSession')
+    $page = externalUiSaveBaseline();
+    $page->call('completeExternalSession')
         ->assertHasNoErrors();
 
     $afterFirst = calibrationSessionPinningUiFingerprint();
 
-    $page->set('completionDate', '2026-11-01')
-        ->set('completionDue', '2027-11-01')
-        ->call('completeExternalSession')
+    $page->call('completeExternalSession')
         ->assertHasErrors(['completeExternalSession' => CompleteCalibrationSessionException::invalidSessionStatus()->getMessage()]);
 
     expect(calibrationSessionPinningUiFingerprint())->toBe($afterFirst)
@@ -645,7 +766,7 @@ it('does not impose internal requirements on external complete', function () {
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Complete External Calibration')
+        ->assertSee('Complete Calibration')
         ->assertDontSee('Complete requires a frozen instrument identity and location, Internal Calibration Team')
         ->assertDontSee('Test Components have not been pinned to this session yet.')
         ->assertDontSee('Requirement Modes')
@@ -655,10 +776,12 @@ it('does not impose internal requirements on external complete', function () {
 
     calibrationSessionPinningUiPage()
         ->set('externalCertificatePdf', externalUiPdf())
-        ->call('uploadExternalDocument')
-        ->assertHasNoErrors()
+        ->set('externalVendorName', 'Acme Labs')
+        ->set('resume', 'Instrument is suitable for use.')
         ->set('completionDate', '2026-10-22')
         ->set('completionDue', '2027-10-22')
+        ->call('saveExternalChanges')
+        ->assertHasNoErrors()
         ->call('completeExternalSession')
         ->assertHasNoErrors();
 
@@ -674,8 +797,6 @@ it('rejects the internal complete action on an external session', function () {
     $before = calibrationSessionPinningUiFingerprint();
 
     calibrationSessionPinningUiPage()
-        ->set('completionDate', '2026-10-22')
-        ->set('completionDue', '2027-10-22')
         ->call('completeSession')
         ->assertHasErrors(['completeSession' => 'This Complete action is available only for an internal calibration session.']);
 

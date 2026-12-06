@@ -56,88 +56,126 @@ class StoreExternalCalibrationDocument
                 $originalFilename,
                 $contents,
                 $laravelUserId,
-                $diskName,
                 &$storedPath,
             ): void {
-                $calibration = $connection->table('calibration')
-                    ->where('calibration_id', $calibrationId)
-                    ->lockForUpdate()
-                    ->first();
-
-                if ($calibration === null) {
-                    throw StoreExternalCalibrationDocumentException::missingCalibration();
-                }
-
-                if ($calibration->calibration_method !== Calibration::METHOD_EXTERNAL) {
-                    throw StoreExternalCalibrationDocumentException::invalidMethod();
-                }
-
-                if ($calibration->session_status !== Calibration::STATUS_IN_PROGRESS) {
-                    throw StoreExternalCalibrationDocumentException::invalidSessionStatus();
-                }
-
-                $active = $connection->table('calibration_external_document')
-                    ->where('calibration_id', $calibrationId)
-                    ->where('is_active', true)
-                    ->lockForUpdate()
-                    ->get();
-
-                if ($active->count() > 1 || $active->contains(fn (object $document): bool => $document->superseded_at !== null
-                    || (property_exists($document, 'removed_at') && $document->removed_at !== null))) {
-                    throw StoreExternalCalibrationDocumentException::invalidActiveDocumentState();
-                }
-
-                $appUserId = $this->actors->resolve($laravelUserId, $connection);
-
-                if ($active->isNotEmpty()) {
-                    $supersededAt = now();
-                    $updated = $connection->table('calibration_external_document')
-                        ->where('calibration_id', $calibrationId)
-                        ->where('is_active', true)
-                        ->whereNull('superseded_at')
-                        ->update([
-                            'is_active' => false,
-                            'superseded_at' => $supersededAt,
-                        ]);
-
-                    if ($updated !== $active->count()) {
-                        throw StoreExternalCalibrationDocumentException::invalidActiveDocumentState();
-                    }
-                }
-
-                $uuid = (string) Str::uuid();
-                $path = $uuid.'.pdf';
-                $filesystem = Storage::disk($diskName);
-
-                if ($filesystem->exists($path)) {
-                    throw StoreExternalCalibrationDocumentException::storageWriteFailure();
-                }
-
-                $storedPath = $path;
-
-                if ($filesystem->put($path, $contents) !== true) {
-                    throw StoreExternalCalibrationDocumentException::storageWriteFailure();
-                }
-
-                $connection->table('calibration_external_document')->insert([
-                    'calibration_id' => $calibrationId,
-                    'storage_uuid' => $uuid,
-                    'storage_path' => $path,
-                    'original_filename' => $originalFilename,
-                    'mime_type' => 'application/pdf',
-                    'byte_size' => strlen($contents),
-                    'sha256' => hash('sha256', $contents),
-                    'is_active' => true,
-                    'uploaded_at' => now(),
-                    'superseded_at' => null,
-                    'uploaded_by_user_id' => $appUserId,
-                ]);
+                $storedPath = $this->storeWithinTransaction(
+                    $calibrationId,
+                    $originalFilename,
+                    $contents,
+                    $laravelUserId,
+                    $connection,
+                );
             });
         } catch (Throwable $exception) {
             $this->removeNewFile($diskName, $storedPath);
 
             throw $exception;
         }
+    }
+
+    /**
+     * Store a document while the caller owns the surrounding transaction.
+     *
+     * The returned path belongs to the current save attempt. The caller must
+     * remove it if a later database operation or transaction commit fails.
+     */
+    public function storeWithinTransaction(
+        int $calibrationId,
+        string $originalFilename,
+        string $contents,
+        int $laravelUserId,
+        Connection $connection,
+    ): string {
+        if ($calibrationId < 1) {
+            throw StoreExternalCalibrationDocumentException::invalidCalibrationId();
+        }
+
+        $originalFilename = $this->filename($originalFilename);
+        $contents = $this->contents($contents);
+
+        $calibration = $connection->table('calibration')
+            ->where('calibration_id', $calibrationId)
+            ->first();
+
+        if ($calibration === null) {
+            throw StoreExternalCalibrationDocumentException::missingCalibration();
+        }
+
+        if ($calibration->calibration_method !== Calibration::METHOD_EXTERNAL) {
+            throw StoreExternalCalibrationDocumentException::invalidMethod();
+        }
+
+        if ($calibration->session_status !== Calibration::STATUS_IN_PROGRESS) {
+            throw StoreExternalCalibrationDocumentException::invalidSessionStatus();
+        }
+
+        $active = $connection->table('calibration_external_document')
+            ->where('calibration_id', $calibrationId)
+            ->where('is_active', true)
+            ->lockForUpdate()
+            ->get();
+
+        if ($active->count() > 1 || $active->contains(fn (object $document): bool => $document->superseded_at !== null
+            || (property_exists($document, 'removed_at') && $document->removed_at !== null))) {
+            throw StoreExternalCalibrationDocumentException::invalidActiveDocumentState();
+        }
+
+        $appUserId = $this->actors->resolve($laravelUserId, $connection);
+
+        if ($active->isNotEmpty()) {
+            $supersededAt = now();
+            $updated = $connection->table('calibration_external_document')
+                ->where('calibration_id', $calibrationId)
+                ->where('is_active', true)
+                ->whereNull('superseded_at')
+                ->update([
+                    'is_active' => false,
+                    'superseded_at' => $supersededAt,
+                ]);
+
+            if ($updated !== $active->count()) {
+                throw StoreExternalCalibrationDocumentException::invalidActiveDocumentState();
+            }
+        }
+
+        $uuid = (string) Str::uuid();
+        $path = $uuid.'.pdf';
+        $filesystem = Storage::disk($this->documentDisk());
+
+        if ($filesystem->exists($path)) {
+            throw StoreExternalCalibrationDocumentException::storageWriteFailure();
+        }
+
+        if ($filesystem->put($path, $contents) !== true) {
+            throw StoreExternalCalibrationDocumentException::storageWriteFailure();
+        }
+
+        try {
+            $connection->table('calibration_external_document')->insert([
+                'calibration_id' => $calibrationId,
+                'storage_uuid' => $uuid,
+                'storage_path' => $path,
+                'original_filename' => $originalFilename,
+                'mime_type' => 'application/pdf',
+                'byte_size' => strlen($contents),
+                'sha256' => hash('sha256', $contents),
+                'is_active' => true,
+                'uploaded_at' => now(),
+                'superseded_at' => null,
+                'uploaded_by_user_id' => $appUserId,
+            ]);
+        } catch (Throwable $exception) {
+            $this->removeNewFile($this->documentDisk(), $path);
+
+            throw $exception;
+        }
+
+        return $path;
+    }
+
+    public function removeStoredFile(string $path): void
+    {
+        $this->removeNewFile($this->documentDisk(), $path);
     }
 
     private function filename(string $originalFilename): string

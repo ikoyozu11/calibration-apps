@@ -1,5 +1,15 @@
 @php
     $routeName = request()->route()?->getName();
+    $applicationName = trim((string) config('app.name', ''));
+
+    if ($applicationName === '' || strcasecmp($applicationName, 'Laravel') === 0) {
+        $applicationName = 'Instruments Desk';
+    }
+    $routeCalibration = request()->route('calibration');
+    $calibrationPageTitle = request()->attributes->get('calibration_page_title', $calibrationPageTitle ?? null);
+    $isInProgressCalibrationRoute = ($calibrationPageTitle === 'Record Calibration')
+        || ($routeCalibration instanceof \App\Models\Calibration
+            && (string) $routeCalibration->session_status === \App\Models\Calibration::STATUS_IN_PROGRESS);
     $calibrationTab = request()->query('tab', 'reports');
 
     if (! in_array($calibrationTab, ['reports', 'start', 'history'], true)) {
@@ -37,7 +47,7 @@
         ],
         in_array($routeName, ['calibrations.show', 'calibrations.report-detail'], true) => [
             ['label' => 'Calibrations', 'href' => route('calibrations.index')],
-            ['label' => 'Calibration Detail', 'href' => null],
+            ['label' => $isInProgressCalibrationRoute ? 'Record Calibration' : 'Calibration Detail', 'href' => null],
         ],
         $routeName === 'standards.index' => [['label' => 'Standards', 'href' => null]],
         $routeName === 'activities.index' => [['label' => 'Activities', 'href' => null]],
@@ -49,6 +59,21 @@
         ],
         default => [['label' => 'Home', 'href' => null]],
     };
+
+    $pageTitle = match (true) {
+        $routeName === 'home' => 'Home',
+        in_array($routeName, ['instruments.index', 'standards.index', 'activities.index'], true) => 'Management',
+        in_array($routeName, ['instruments.show', 'instruments.types.show'], true) => 'Instrument Detail',
+        $routeName === 'instruments.types.test-components' => 'Manage Test Components',
+        $routeName === 'instruments.types.standards' => 'Manage Standards',
+        $routeName === 'instruments.types.calibrations.start' => 'Start Calibration',
+        in_array($routeName, ['calibrations.index', 'calibration-reports.index'], true) => 'Calibrations',
+        in_array($routeName, ['calibrations.show', 'calibrations.report-detail'], true) => 'Calibration Detail',
+        $routeName === 'users.index' => 'User Management',
+        $routeName === 'profile.show' => 'My Profile',
+        $routeName === 'certificates.show' => 'Certificate',
+        default => 'Instruments Desk',
+    };
 @endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
@@ -56,11 +81,10 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
 
-        <title>{{ config('app.name', 'Laravel') }}</title>
+        <title>{{ $pageTitle }} | {{ $applicationName }}</title>
 
-        <link rel="icon" href="/favicon.ico" sizes="any">
-        <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+        <link rel="icon" href="{{ asset('images/icon/instruments-desk-logo-icon.svg') }}?v=2" type="image/svg+xml">
+        <meta name="theme-color" content="#142e4c">
 
         <script>
             (() => {
@@ -72,7 +96,12 @@
                     // Storage may be unavailable; the expanded shell remains the safe fallback.
                 }
 
-                const shouldResetScroll = @js(request()->routeIs('home') || request()->routeIs('instruments.index') || request()->routeIs('calibrations.index'));
+                const completionTransition = @js(request()->routeIs('calibrations.show') && request()->query('completion_transition') === '1');
+                const shouldResetScroll = @js(request()->routeIs('home') || request()->routeIs('instruments.index') || request()->routeIs('calibrations.index')) || completionTransition;
+
+                if (completionTransition) {
+                    document.documentElement.dataset.completionTransition = 'true';
+                }
 
                 if ('scrollRestoration' in history) {
                     history.scrollRestoration = shouldResetScroll ? 'manual' : 'auto';
@@ -91,10 +120,16 @@
                 };
 
                 resetPageScroll();
+
+                if (completionTransition) {
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete('completion_transition');
+                    window.history.replaceState(window.history.state, '', url.toString());
+                }
             })();
         </script>
 
-        @if (request()->routeIs('home') || request()->routeIs('instruments.index') || request()->routeIs('calibrations.index') || session('animate_shell_entrance'))
+        @if (request()->routeIs('home') || request()->routeIs('profile.show') || request()->routeIs('instruments.index') || request()->routeIs('standards.index') || request()->routeIs('activities.index') || request()->routeIs('instruments.show') || request()->routeIs('instruments.types.show') || request()->routeIs('instruments.types.test-components') || request()->routeIs('instruments.types.calibrations.start') || request()->routeIs('users.index') || request()->routeIs('calibrations.index') || request()->routeIs('calibrations.show') || session('animate_shell_entrance'))
             <script>
                 (() => {
                     const root = document.documentElement;
@@ -107,12 +142,68 @@
                         root.classList.add('dashboard-animation-pending');
                     @endif
 
-                    @if (request()->routeIs('instruments.index'))
-                        root.classList.add('instruments-animation-pending');
+                    @if (request()->routeIs('instruments.index') || request()->routeIs('standards.index') || request()->routeIs('activities.index'))
+                        const managementPaths = ['/instruments', '/standards', '/activities'];
+                        const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+                        const referrerPath = (() => {
+                            try {
+                                return new URL(document.referrer).pathname.replace(/\/+$/, '') || '/';
+                            } catch {
+                                return '';
+                            }
+                        })();
+                        const navigationType = window.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+                        const enteredFromManagement = managementPaths.includes(referrerPath);
+                        let enteredViaManagementSidebar = false;
+
+                        try {
+                            const rawIntent = sessionStorage.getItem('instrumentsDesk.managementSidebarIntent');
+
+                            if (rawIntent) {
+                                sessionStorage.removeItem('instrumentsDesk.managementSidebarIntent');
+                                const intent = JSON.parse(rawIntent);
+                                enteredViaManagementSidebar = intent?.path === currentPath
+                                    && Number.isFinite(intent.timestamp)
+                                    && Date.now() - intent.timestamp < 5000;
+                            }
+                        } catch {
+                            enteredViaManagementSidebar = false;
+                        }
+
+                        const shouldAnimateManagementEntrance = currentPath !== ''
+                            && (enteredViaManagementSidebar || !enteredFromManagement || navigationType === 'reload');
+
+                        if (shouldAnimateManagementEntrance) {
+                            root.classList.add('management-entrance-pending');
+                        }
+                    @endif
+
+                    @if (request()->routeIs('users.index'))
+                        root.classList.add('users-animation-pending');
+                    @endif
+
+                    @if (request()->routeIs('profile.show'))
+                        root.classList.add('profile-animation-pending');
                     @endif
 
                     @if (request()->routeIs('calibrations.index'))
                         root.classList.add('calibrations-animation-pending');
+                    @endif
+
+                    @if (request()->routeIs('calibrations.show'))
+                        root.classList.add('calibration-detail-animation-pending');
+                    @endif
+
+                    @if (request()->routeIs('instruments.show') || request()->routeIs('instruments.types.show'))
+                        root.classList.add('instrument-detail-animation-pending');
+                    @endif
+
+                    @if (request()->routeIs('instruments.types.test-components'))
+                        root.classList.add('test-components-animation-pending');
+                    @endif
+
+                    @if (request()->routeIs('instruments.types.calibrations.start'))
+                        root.classList.add('start-calibration-animation-pending');
                     @endif
 
                     @if (session('animate_shell_entrance'))
@@ -121,8 +212,14 @@
 
                     const revealAnimations = () => root.classList.remove(
                         'dashboard-animation-pending',
-                        'instruments-animation-pending',
+                        'management-entrance-pending',
+                        'users-animation-pending',
+                        'profile-animation-pending',
                         'calibrations-animation-pending',
+                        'calibration-detail-animation-pending',
+                        'instrument-detail-animation-pending',
+                        'test-components-animation-pending',
+                        'start-calibration-animation-pending',
                         'shell-animation-pending',
                     );
 

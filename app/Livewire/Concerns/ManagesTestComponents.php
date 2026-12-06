@@ -1621,49 +1621,18 @@ trait ManagesTestComponents
         $this->resetErrorBag();
         $this->deletingPointId = null;
 
-        try {
-            $pointId = $this->testComponentConnection()->transaction(function () use ($profile): int {
-                $locked = TestProfile::on($this->testComponentConnectionName())
-                    ->whereKey($profile->test_profile_id)
-                    ->lockForUpdate()
-                    ->first();
-
-                if ($locked === null) {
-                    abort(404);
-                }
-
-                $versionId = app(TestTableVersioning::class)->draftId((int) $locked->test_profile_id);
-                $orderQuery = TestPoint::on($this->testComponentConnectionName())->where('test_profile_id', $locked->test_profile_id);
-
-                if ($versionId !== null) {
-                    $orderQuery->where('test_profile_version_id', $versionId);
-                } elseif (app(TestTableVersioning::class)->enabled()) {
-                    $orderQuery->whereNull('test_profile_version_id');
-                }
-
-                $nextOrder = ((int) $orderQuery->max('point_order')) + 1;
-                $attributes = [
-                    'test_profile_id' => $locked->test_profile_id,
-                    'point_order' => $nextOrder,
-                ];
-
-                if ($versionId !== null) {
-                    $attributes['test_profile_version_id'] = $versionId;
-                }
-
-                return (int) TestPoint::on($this->testComponentConnectionName())->create($attributes)->test_point_id;
-            });
-        } catch (UniqueConstraintViolationException) {
-            throw ValidationException::withMessages([
-                'rows' => 'The row order conflicts with another row. Refresh the page and try again.',
-            ]);
-        }
-
-        $this->reloadManagedProfiles();
-        $this->editTestRow($profileId, $pointId);
+        $this->editingRowProfileId = $profileId;
+        $this->editingPointId = null;
         $this->addingTestRow = true;
         $this->rowStatusProfileId = $profileId;
-        $this->rowStatus = 'Row added.';
+        $this->rowStatus = null;
+        $this->templateValues = [];
+
+        foreach ($profile->testColumns as $column) {
+            if ($column->value_source === 'template') {
+                $this->templateValues[(string) $column->test_column_id] = '';
+            }
+        }
     }
 
     public function editTestRow(int $profileId, int $pointId): void
@@ -1741,14 +1710,87 @@ trait ManagesTestComponents
 
         $this->resetErrorBag();
 
-        if ($this->editingRowProfileId === null || $this->editingPointId === null) {
+        if ($this->editingRowProfileId === null) {
             return;
         }
 
         $profile = $this->profileForColumns((int) $this->editingRowProfileId);
         $this->assertCanMutateTestTable($profile);
-        $point = $this->pointForProfile($profile, (int) $this->editingPointId);
         $payload = $this->validatedTemplateValues($profile);
+
+        if ($this->addingTestRow && $this->editingPointId === null) {
+            $profileId = (int) $profile->test_profile_id;
+
+            try {
+                $this->testComponentConnection()->transaction(function () use ($profileId, $payload, $values): void {
+                    $locked = TestProfile::on($this->testComponentConnectionName())
+                        ->whereKey($profileId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($locked === null) {
+                        abort(404);
+                    }
+
+                    $locked = $this->profileForColumns($profileId);
+                    $this->assertCanMutateTestTable($locked);
+                    $versionId = app(TestTableVersioning::class)->draftId($profileId);
+                    $orderQuery = TestPoint::on($this->testComponentConnectionName())
+                        ->where('test_profile_id', $profileId);
+
+                    if ($versionId !== null) {
+                        $orderQuery->where('test_profile_version_id', $versionId);
+                    } elseif (app(TestTableVersioning::class)->enabled()) {
+                        $orderQuery->whereNull('test_profile_version_id');
+                    }
+
+                    $attributes = [
+                        'test_profile_id' => $profileId,
+                        'point_order' => ((int) $orderQuery->max('point_order')) + 1,
+                    ];
+
+                    if ($versionId !== null) {
+                        $attributes['test_profile_version_id'] = $versionId;
+                    }
+
+                    $point = TestPoint::on($this->testComponentConnectionName())->create($attributes);
+
+                    foreach ($payload as $columnId => $cell) {
+                        if (! $cell['empty']) {
+                            $values->upsert(
+                                $profileId,
+                                (int) $point->test_point_id,
+                                $columnId,
+                                $cell['numeric'],
+                                $cell['text'],
+                            );
+                        }
+                    }
+                });
+            } catch (UniqueConstraintViolationException) {
+                throw ValidationException::withMessages([
+                    'rows' => 'The row order conflicts with another row. Refresh the page and try again.',
+                ]);
+            } catch (TestPointValueWriteException $exception) {
+                throw ValidationException::withMessages([
+                    $exception->field => $exception->getMessage(),
+                ]);
+            }
+
+            $this->reloadManagedProfiles();
+            $this->resetRowForm();
+            $this->rowStatusProfileId = $profileId;
+            $this->rowStatus = 'Row saved.';
+            $this->dispatch('instruments-desk-notification', type: 'success', message: 'Test row saved.');
+
+            return;
+        }
+
+        if ($this->editingPointId === null) {
+            return;
+        }
+
+        $point = $this->pointForProfile($profile, (int) $this->editingPointId);
 
         try {
             $this->testComponentConnection()->transaction(function () use ($values, $profile, $point, $payload): void {

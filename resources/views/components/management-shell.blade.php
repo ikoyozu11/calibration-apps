@@ -16,7 +16,7 @@
     }
 @endphp
 
-<div class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
+<div data-management-page class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
     <section data-management-hero class="overflow-hidden rounded-2xl bg-gradient-to-br from-[#14263F] via-[#1D4E73] to-[#365F83] p-4 text-white shadow-[0_22px_44px_-28px_rgb(20_38_63/0.8)] sm:p-6">
         <header data-management-header @if ($active === 'instruments') data-instruments-header @endif>
             <h1 class="text-2xl font-semibold tracking-tight text-white">Management</h1>
@@ -49,7 +49,7 @@
         </section>
     </section>
 
-    <nav aria-label="Management sections" class="overflow-x-auto overflow-y-hidden border-b border-line">
+    <nav data-management-tabs aria-label="Management sections" class="overflow-x-auto overflow-y-hidden border-b border-line">
         <div role="tablist" class="flex min-w-max gap-1">
             @foreach ($tabs as $tab)
                 <a
@@ -68,5 +68,7 @@
         </div>
     </nav>
 
-    {{ $slot }}
+    <div data-management-content>
+        {{ $slot }}
+    </div>
 </div>

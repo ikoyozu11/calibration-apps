@@ -1,24 +1,88 @@
 import Swal from 'sweetalert2';
 import { gsap } from 'gsap';
 
-const toast = Swal.mixin({
+const swalFire = Swal.fire.bind(Swal);
+
+function precisionToastIcon(type) {
+    const paths = {
+        success: '<path d="m5 12 4 4L19 6" />',
+        info: '<path d="M12 10v6M12 7h.01" />',
+        warning: '<path d="M12 7v5M12 16h.01" />',
+        error: '<path d="m8 8 8 8M16 8l-8 8" />',
+    };
+
+    return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[type] ?? paths.info}</svg>`;
+}
+
+const toastDefaults = {
     toast: true,
     position: 'top-end',
     showConfirmButton: false,
     timer: 3000,
     timerProgressBar: true,
+    showCloseButton: true,
+    closeButtonAriaLabel: 'Dismiss notification',
     customClass: {
         popup: 'instruments-desk-swal-toast',
         title: 'instruments-desk-swal-title',
+        closeButton: 'instruments-desk-swal-toast-close',
         timerProgressBar: 'instruments-desk-swal-progress',
     },
     showClass: {
-        popup: 'instruments-desk-swal-show',
+        popup: 'instruments-desk-swal-toast-show',
     },
     hideClass: {
-        popup: 'instruments-desk-swal-hide',
+        popup: 'instruments-desk-swal-toast-hide',
     },
-});
+};
+
+const toast = {
+    fire: (options = {}) => swalFire({
+        ...toastDefaults,
+        ...options,
+        iconHtml: options.iconHtml ?? precisionToastIcon(options.icon),
+        customClass: {
+            ...toastDefaults.customClass,
+            ...(options.customClass ?? {}),
+        },
+        showClass: {
+            ...toastDefaults.showClass,
+            ...(options.showClass ?? {}),
+        },
+        hideClass: {
+            ...toastDefaults.hideClass,
+            ...(options.hideClass ?? {}),
+        },
+    }),
+};
+
+const modalShowClass = {
+    popup: 'instruments-desk-swal-modal-show',
+    backdrop: 'instruments-desk-swal-modal-backdrop-show',
+};
+
+const modalHideClass = {
+    popup: 'instruments-desk-swal-modal-hide',
+    backdrop: 'instruments-desk-swal-modal-backdrop-hide',
+};
+
+Swal.fire = (options = {}) => {
+    if (options.toast === true) {
+        return swalFire(options);
+    }
+
+    return swalFire({
+        ...options,
+        showClass: {
+            ...modalShowClass,
+            ...(options.showClass ?? {}),
+        },
+        hideClass: {
+            ...modalHideClass,
+            ...(options.hideClass ?? {}),
+        },
+    });
+};
 
 const notificationKey = (type, message) => `${type}:${message}`;
 const recentNotifications = new Map();
@@ -37,6 +101,263 @@ function notify(type, message) {
     toast.fire({
         icon: type,
         title: message,
+    });
+}
+
+function originatingModalForComponent(componentId) {
+    if (typeof componentId !== 'string') {
+        return null;
+    }
+
+    const root = document.querySelector(`[wire\\:id="${CSS.escape(componentId)}"]`)
+        ?? document.querySelector(`[data-component-id="${CSS.escape(componentId)}"]`);
+    const panels = [...(root?.querySelectorAll('[role="dialog"]') ?? [])];
+    const panel = panels.find((candidate) => {
+        const styles = getComputedStyle(candidate);
+
+        return styles.display !== 'none'
+            && styles.visibility !== 'hidden'
+            && candidate.getAttribute('aria-hidden') !== 'true';
+    });
+
+    if (!panel) {
+        return null;
+    }
+
+    return {
+        overlay: panel.parentElement,
+        panel,
+        activeElement: panel.contains(document.activeElement) ? document.activeElement : null,
+        panelScrollTop: panel.scrollTop,
+        overlayScrollTop: panel.parentElement?.scrollTop ?? 0,
+        panelAriaHidden: panel.getAttribute('aria-hidden'),
+        overlayAriaHidden: panel.parentElement?.getAttribute('aria-hidden') ?? null,
+        panelInert: panel.inert,
+        overlayInert: panel.parentElement?.inert ?? false,
+    };
+}
+
+function suspendOriginatingModal(componentId) {
+    const suspension = originatingModalForComponent(componentId);
+
+    if (!suspension?.overlay || !suspension.panel) {
+        return null;
+    }
+
+    suspension.overlay.classList.add('instruments-desk-modal-suspended');
+    suspension.panel.classList.add('instruments-desk-modal-suspended');
+    suspension.overlay.setAttribute('aria-hidden', 'true');
+    suspension.panel.setAttribute('aria-hidden', 'true');
+    suspension.overlay.inert = true;
+    suspension.panel.inert = true;
+
+    return suspension;
+}
+
+function restoreOriginatingModal(suspension) {
+    if (!suspension?.panel || !suspension.overlay) {
+        return;
+    }
+
+    if (suspension.overlay.isConnected) {
+        suspension.overlay.classList.remove('instruments-desk-modal-suspended');
+        suspension.overlay.inert = suspension.overlayInert;
+
+        if (suspension.overlayAriaHidden === null) {
+            suspension.overlay.removeAttribute('aria-hidden');
+        } else {
+            suspension.overlay.setAttribute('aria-hidden', suspension.overlayAriaHidden);
+        }
+
+        suspension.overlay.scrollTop = suspension.overlayScrollTop;
+    }
+
+    if (suspension.panel.isConnected) {
+        suspension.panel.classList.remove('instruments-desk-modal-suspended');
+        suspension.panel.inert = suspension.panelInert;
+
+        if (suspension.panelAriaHidden === null) {
+            suspension.panel.removeAttribute('aria-hidden');
+        } else {
+            suspension.panel.setAttribute('aria-hidden', suspension.panelAriaHidden);
+        }
+
+        suspension.panel.scrollTop = suspension.panelScrollTop;
+
+        const focusTarget = suspension.activeElement?.isConnected
+            ? suspension.activeElement
+            : suspension.panel.querySelector('input, select, textarea, button');
+
+        focusTarget?.focus({ preventScroll: true });
+    }
+}
+
+function releaseOriginatingModal(suspension) {
+    if (!suspension) {
+        return;
+    }
+
+    suspension.overlay?.classList.remove('instruments-desk-modal-suspended');
+    suspension.panel?.classList.remove('instruments-desk-modal-suspended');
+}
+
+function beginPrecisionProcessing(label) {
+    const confirmButton = Swal.getConfirmButton();
+    const cancelButton = Swal.getCancelButton();
+    const popup = Swal.getPopup();
+
+    if (!confirmButton) {
+        return () => {};
+    }
+
+    const originalContent = confirmButton.innerHTML;
+
+    confirmButton.innerHTML = `<span class="instruments-desk-swal-processing-spinner" aria-hidden="true"></span><span>${label}</span>`;
+    confirmButton.disabled = true;
+
+    if (cancelButton) {
+        cancelButton.disabled = true;
+    }
+
+    popup?.setAttribute('aria-busy', 'true');
+
+    return () => {
+        if (!confirmButton.isConnected) {
+            return;
+        }
+
+        confirmButton.innerHTML = originalContent;
+        confirmButton.disabled = false;
+        cancelButton && (cancelButton.disabled = false);
+        popup?.removeAttribute('aria-busy');
+    };
+}
+
+function precisionSuccessIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12.5 4.25 4.25L19 7" /></svg>';
+}
+
+function precisionSuccessInfoRow(icon, text, tone = 'neutral') {
+    return `<div class="instruments-desk-swal-precision-info-row">
+        <span class="instruments-desk-swal-precision-info-icon instruments-desk-swal-precision-info-icon-${tone}" aria-hidden="true">${icon}</span>
+        <span>${text}</span>
+    </div>`;
+}
+
+function precisionFeedbackIcon(type) {
+    const paths = {
+        standard: '<path d="M12 5v14M5 12h14" />',
+        database: '<ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />',
+        save: '<path d="M5 4.5h11l3 3v12H5zM8 4.5v5h7v-5M8 19.5v-5h8v5" />',
+        warning: '<path d="m12 4 8 15H4L12 4Z" /><path d="M12 9v4M12 16h.01" />',
+        danger: '<path d="M6 7h12M9 7V5h6v2m-8 0 1 12h8l1-12M10 10v6M14 10v6" />',
+        identity: '<circle cx="12" cy="8" r="3" /><path d="M5 20c.8-3.2 3.1-5 7-5s6.2 1.8 7 5" />',
+        assignment: '<path d="M7 12h10M12 7l5 5-5 5" /><path d="M4 5h5M4 19h5" />',
+        archive: '<path d="M4 7h16v13H4zM3 4h18v3H3zM9 12h6" />',
+        fork: '<path d="M6 4v7a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v3M6 4h5M6 4v5M18 20l-3-3 3-3" />',
+        restore: '<path d="M4 7h16v13H4zM3 4h18v3H3zM9 13h6M12 10v6m0 0-2-2m2 2 2-2" />',
+    };
+
+    return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[type] ?? paths.standard}</svg>`;
+}
+
+function precisionFeedbackPanel({ heading, body, tone = 'info', icon = 'standard' }) {
+    return `<div class="instruments-desk-swal-precision-info-panel instruments-desk-swal-precision-panel-${tone}">
+        <div class="instruments-desk-swal-precision-panel-heading">
+            <span class="instruments-desk-swal-precision-info-icon" aria-hidden="true">${precisionFeedbackIcon(icon)}</span>
+            <strong>${heading}</strong>
+        </div>
+        <p>${body}</p>
+    </div>`;
+}
+
+function precisionConfirmation({
+    variant = 'standard',
+    icon = 'standard',
+    title,
+    description,
+    infoHtml = '',
+    confirmButtonText,
+    cancelButtonText = 'Cancel',
+    reverseButtons = true,
+    focusConfirm = false,
+    showLoaderOnConfirm = false,
+}) {
+    return {
+        icon: 'info',
+        iconHtml: precisionFeedbackIcon(icon),
+        title,
+        html: `<p class="instruments-desk-swal-precision-description">${description}</p>${infoHtml}`,
+        showCancelButton: true,
+        confirmButtonText,
+        cancelButtonText,
+        reverseButtons,
+        focusConfirm,
+        focusCancel: !focusConfirm,
+        showLoaderOnConfirm,
+        allowOutsideClick: () => !Swal.isLoading(),
+        allowEscapeKey: () => !Swal.isLoading(),
+        customClass: {
+            popup: `instruments-desk-swal-precision instruments-desk-swal-precision-${variant}`,
+            icon: 'instruments-desk-swal-precision-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel',
+        },
+        buttonsStyling: false,
+    };
+}
+
+function showPrecisionSuccess({ kind, tableNames = [], tableCount = 0, external = false, certificateSaved = false }) {
+    const isPinned = kind === 'test-tables-pinned';
+    const safeTableNames = Array.isArray(tableNames)
+        ? tableNames.filter((name) => typeof name === 'string' && name.trim() !== '')
+        : [];
+    const safeTableCount = Number.isInteger(tableCount) && tableCount > 0
+        ? tableCount
+        : safeTableNames.length;
+    const tableLabel = safeTableCount === 1 ? 'test table initialized' : 'test tables initialized';
+    const tableSummary = safeTableNames.length > 0
+        ? safeTableNames.map((name) => `<span>${escapeHtml(name)}</span>`).join('')
+        : '<span>Initialized test tables</span>';
+    const info = isPinned
+        ? `<div class="instruments-desk-swal-precision-info-panel">
+            <div class="instruments-desk-swal-precision-table-summary">
+                <span class="instruments-desk-swal-precision-table-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v13H4zM4 9.5h16M8 5.5v13M16 5.5v13" /></svg></span>
+                <span class="instruments-desk-swal-precision-table-names">${tableSummary}</span>
+            </div>
+            ${precisionSuccessInfoRow(precisionSuccessIcon(), `${safeTableCount} ${tableLabel}`, 'success')}
+        </div>`
+        : `<div class="instruments-desk-swal-precision-info-panel">
+            ${precisionSuccessInfoRow(precisionSuccessIcon(), 'All changes saved', 'success')}
+            ${precisionSuccessInfoRow('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5h9l3 3v12H6zM15 4.5v3h3M9 12h6M9 15h6" /></svg>', external && certificateSaved ? 'Certificate saved and session remains in progress' : 'Session remains in progress')}
+        </div>`;
+
+    return Swal.fire({
+        icon: 'success',
+        iconHtml: precisionSuccessIcon(),
+        title: isPinned ? 'Test Tables Pinned' : 'Calibration Saved',
+        html: `<p class="instruments-desk-swal-precision-description">${isPinned
+            ? 'The configured test tables are ready for recording calibration measurements.'
+            : external
+                ? 'Your external calibration information has been saved successfully.'
+                : 'Your calibration results have been saved successfully.'}</p>${info}`,
+        confirmButtonText: 'Continue Recording',
+        customClass: {
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-success',
+            icon: 'instruments-desk-swal-precision-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions instruments-desk-swal-precision-single-action',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+        },
+        buttonsStyling: false,
+        showCancelButton: false,
+        allowOutsideClick: false,
+        allowEscapeKey: true,
+        focusConfirm: true,
     });
 }
 
@@ -85,6 +406,7 @@ function clearExternalPdfSelection(form, { syncComponent = true } = {}) {
     }
 
     const input = form.querySelector('[data-external-pdf-input]');
+    const empty = form.querySelector('[data-external-pdf-empty]');
     const summary = form.querySelector('[data-external-pdf-summary]');
     const submit = form.querySelector('[data-external-pdf-submit]');
     const progressContainer = form.querySelector('[data-external-pdf-progress-container]');
@@ -100,6 +422,10 @@ function clearExternalPdfSelection(form, { syncComponent = true } = {}) {
     if (summary) {
         summary.classList.add('hidden');
         summary.classList.remove('flex');
+    }
+
+    if (empty && form.dataset.externalPdfHasActive !== 'true') {
+        empty.classList.remove('hidden');
     }
 
     if (submit) {
@@ -153,6 +479,7 @@ function updateExternalPdfProgress(input, percentage) {
 
 function setExternalPdfPreview(form, file) {
     const input = form.querySelector('[data-external-pdf-input]');
+    const empty = form.querySelector('[data-external-pdf-empty]');
     const summary = form.querySelector('[data-external-pdf-summary]');
     const name = form.querySelector('[data-external-pdf-name]');
     const meta = form.querySelector('[data-external-pdf-meta]');
@@ -163,16 +490,17 @@ function setExternalPdfPreview(form, file) {
     }
 
     if (meta) {
-        meta.textContent = `Selected file — not uploaded yet · ${formatExternalPdfSize(file.size)}`;
+        meta.textContent = `PDF · ${formatExternalPdfSize(file.size)}`;
     }
 
     summary?.classList.remove('hidden');
     summary?.classList.add('flex');
+    empty?.classList.add('hidden');
 
     if (input) {
         input.dataset.externalPdfReady = 'false';
         input.dataset.externalPdfUploading = 'true';
-    updateExternalPdfProgress(input, 0);
+        updateExternalPdfProgress(input, 0);
     }
 
     if (submit) {
@@ -186,7 +514,7 @@ function setExternalPdfUploadFinished(input) {
     const progressContainer = form?.querySelector('[data-external-pdf-progress-container]');
     const ready = form?.querySelector('[data-external-pdf-ready]');
 
-    if (!form || !submit || !input.files?.[0]) {
+    if (!form || !input.files?.[0]) {
         return;
     }
 
@@ -194,7 +522,9 @@ function setExternalPdfUploadFinished(input) {
     input.dataset.externalPdfUploading = 'false';
     progressContainer?.classList.add('hidden');
     ready?.classList.remove('hidden');
-    submit.disabled = false;
+    if (submit) {
+        submit.disabled = false;
+    }
 }
 
 async function confirmExternalPdfUpload({ componentId, fileName, fileSize }) {
@@ -538,7 +868,7 @@ function registerExternalPdfUpload() {
     });
 }
 
-async function showTerminalSuccess({ icon, title, text, confirmText, calibrationId }) {
+async function showTerminalSuccess({ icon, title, text, confirmText, calibrationId, completionType }) {
     const key = `${calibrationId ?? 'unknown'}:${icon}:${title}:${text}:${confirmText}`;
     const now = Date.now();
     const lastShownAt = recentTerminalSuccesses.get(key) ?? 0;
@@ -548,6 +878,26 @@ async function showTerminalSuccess({ icon, title, text, confirmText, calibration
     }
 
     recentTerminalSuccesses.set(key, now);
+
+    if (title === 'Calibration Completed!' && ['internal', 'external'].includes(completionType)) {
+        if (Swal.isVisible()) {
+            await Swal.close();
+        }
+
+        await showCompletionSuccess({ calibrationId, completionType });
+
+        return;
+    }
+
+    if (title === 'Calibration Cancelled') {
+        if (Swal.isVisible()) {
+            await Swal.close();
+        }
+
+        await showCancellationSuccess({ calibrationId });
+
+        return;
+    }
 
     const result = await Swal.fire({
         icon,
@@ -567,54 +917,424 @@ async function showTerminalSuccess({ icon, title, text, confirmText, calibration
     }
 }
 
-async function confirmCancellation({ componentId, title, text, confirmText, cancelText }) {
+function precisionCompletionIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 4.5h9l3 3v12H6zM15 4.5v3h3M9 13h2l1.5 1.5L15.5 11" /></svg>';
+}
+
+function precisionLockIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5.5" y="10" width="13" height="10" rx="2" /><path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10" /></svg>';
+}
+
+function precisionCertificateIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.75h9l3 3v13.5H6zM15 3.75v3h3M9 12h6M9 15h4" /></svg>';
+}
+
+function precisionCompletionCheckButtonIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12.5 4.25 4.25L19 7" /></svg>';
+}
+
+function precisionCancellationXButtonIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>';
+}
+
+function precisionCompletionArrowButtonIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h13M13 6l6 6-6 6" /></svg>';
+}
+
+function precisionCompletionLoadingIcon() {
+    return '<svg class="instruments-desk-swal-precision-completion-spinner" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.64 5.64l2.12 2.12M16.24 16.24l2.12 2.12M18.36 5.64l-2.12 2.12M7.76 16.24l-2.12 2.12" /></svg>';
+}
+
+function precisionInstrumentIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 18.5h14M7 18.5V10a5 5 0 0 1 10 0v8.5M9.5 10h5M12 10v4.5" /></svg>';
+}
+
+function precisionInfoIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5" /><path d="M12 10.5v5M12 7.75h.01" /></svg>';
+}
+
+function precisionPlayButtonIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 5.5 10 6.5-10 6.5z" /></svg>';
+}
+
+let activeStartCalibrationScrollPosition = null;
+
+function captureStartCalibrationScrollPosition() {
+    const owner = document.scrollingElement ?? document.documentElement;
+
+    return {
+        owner,
+        top: owner.scrollTop,
+        left: owner.scrollLeft,
+    };
+}
+
+function restoreStartCalibrationScrollPosition() {
+    const position = activeStartCalibrationScrollPosition;
+
+    if (!position || !position.owner?.isConnected) {
+        return;
+    }
+
+    position.owner.scrollTo({ top: position.top, left: position.left, behavior: 'auto' });
+    requestAnimationFrame(() => {
+        if (activeStartCalibrationScrollPosition !== position) {
+            return;
+        }
+
+        position.owner.scrollTo({ top: position.top, left: position.left, behavior: 'auto' });
+    });
+}
+
+function clearStartCalibrationScrollPosition() {
+    activeStartCalibrationScrollPosition = null;
+}
+
+let activeCompletionScrollPosition = null;
+
+function captureCompletionScrollPosition() {
+    const owner = document.scrollingElement ?? document.documentElement;
+
+    return {
+        owner,
+        top: owner.scrollTop,
+        left: owner.scrollLeft,
+    };
+}
+
+function restoreCompletionScrollPosition() {
+    const position = activeCompletionScrollPosition;
+
+    if (!position?.owner) {
+        return;
+    }
+
+    const restore = () => {
+        if (activeCompletionScrollPosition !== position) {
+            return;
+        }
+
+        position.owner.scrollTo({
+            top: position.top,
+            left: position.left,
+            behavior: 'auto',
+        });
+    };
+
+    restore();
+    requestAnimationFrame(restore);
+}
+
+function clearCompletionScrollPosition() {
+    activeCompletionScrollPosition = null;
+}
+
+async function showCompletionSuccess({ calibrationId, completionType = 'internal' }) {
+    restoreCompletionScrollPosition();
+
+    const isExternalCompletion = completionType === 'external';
+    const description = isExternalCompletion
+        ? 'The external calibration session has been completed successfully.'
+        : 'The calibration session has been completed successfully.';
+    const summary = isExternalCompletion
+        ? `${precisionSuccessInfoRow(precisionSuccessIcon(), 'Calibration information finalized', 'success')}
+                ${precisionSuccessInfoRow(precisionCertificateIcon(), 'Vendor certificate retained', 'success')}
+                ${precisionSuccessInfoRow(precisionLockIcon(), 'Session secured as read-only')}`
+        : `${precisionSuccessInfoRow(precisionSuccessIcon(), 'Calibration results finalized', 'success')}
+                ${precisionSuccessInfoRow(precisionLockIcon(), 'Session secured as read-only')}
+                ${precisionSuccessInfoRow(precisionCertificateIcon(), 'Certificate generated', 'success')}`;
+
     const result = await Swal.fire({
-        icon: 'warning',
-        title,
-        text,
-        input: 'textarea',
-        inputLabel: 'Cancellation Reason',
-        inputPlaceholder: 'Enter the mandatory cancellation reason',
-        inputAttributes: {
-            'aria-label': 'Cancellation Reason',
-            maxlength: 5000,
+        iconHtml: precisionSuccessIcon(),
+        title: 'Calibration Completed',
+        html: `<p class="instruments-desk-swal-precision-description">${description}</p>
+            <div class="instruments-desk-swal-precision-info-panel instruments-desk-swal-precision-completion-info-panel">
+                ${summary}
+            </div>`,
+        confirmButtonText: `View Calibration Detail ${precisionCompletionArrowButtonIcon()}`,
+        customClass: {
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-completion',
+            icon: 'instruments-desk-swal-precision-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions instruments-desk-swal-precision-single-action',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
         },
+        buttonsStyling: false,
+        showCancelButton: false,
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        focusConfirm: true,
+    });
+
+    if (result.isConfirmed) {
+        clearCompletionScrollPosition();
+        navigateToCalibrationDetail(calibrationId);
+    }
+}
+
+function precisionHistoryIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 6.5h14M5 11.5h14M5 16.5h9" /><path d="M4 3.5h16v17H4z" /></svg>';
+}
+
+function precisionDatabaseIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5.5" rx="7" ry="3" /><path d="M5 5.5v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6M5 11.5v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" /></svg>';
+}
+
+function precisionFileXIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.75h8l4 4v12.5H6zM14 3.75v4h4M9.5 13.5l5 5M14.5 13.5l-5 5" /></svg>';
+}
+
+function precisionWarningIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m12 4 8 15H4z" /><path d="M12 9v4.5M12 16.5h.01" /></svg>';
+}
+
+let activeCancellationScrollPosition = null;
+
+function captureCancellationScrollPosition() {
+    const owner = document.scrollingElement ?? document.documentElement;
+
+    return {
+        owner,
+        top: owner.scrollTop,
+        left: owner.scrollLeft,
+    };
+}
+
+function restoreCancellationScrollPosition() {
+    const position = activeCancellationScrollPosition;
+
+    if (!position?.owner) {
+        return;
+    }
+
+    const restore = () => {
+        if (activeCancellationScrollPosition !== position || !position.owner.isConnected) {
+            return;
+        }
+
+        position.owner.scrollTo({
+            top: position.top,
+            left: position.left,
+            behavior: 'auto',
+        });
+    };
+
+    restore();
+    requestAnimationFrame(restore);
+}
+
+function clearCancellationScrollPosition() {
+    activeCancellationScrollPosition = null;
+}
+
+async function showCancellationSuccess({ calibrationId }) {
+    restoreCancellationScrollPosition();
+
+    const result = await Swal.fire({
+        iconHtml: precisionCompletionIcon(),
+        title: 'Calibration Cancelled',
+        html: `<p class="instruments-desk-swal-precision-description">The calibration session has been cancelled successfully.</p>
+            <div class="instruments-desk-swal-precision-info-panel instruments-desk-swal-precision-cancellation-success-info-panel">
+                ${precisionSuccessInfoRow(precisionHistoryIcon(), 'Session retained in history')}
+                ${precisionSuccessInfoRow(precisionDatabaseIcon(), 'Saved calibration data retained')}
+                ${precisionSuccessInfoRow(precisionLockIcon(), 'Session secured as read-only')}
+            </div>`,
+        confirmButtonText: `View Calibration Detail ${precisionCompletionArrowButtonIcon()}`,
+        customClass: {
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-cancellation-success',
+            icon: 'instruments-desk-swal-precision-icon instruments-desk-swal-precision-cancellation-success-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions instruments-desk-swal-precision-single-action',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+        },
+        buttonsStyling: false,
+        showCancelButton: false,
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        focusConfirm: true,
+    });
+
+    if (result.isConfirmed) {
+        clearCancellationScrollPosition();
+        navigateToCalibrationDetail(calibrationId);
+    }
+}
+
+function navigateToCalibrationDetail(calibrationId) {
+    clearCompletionScrollPosition();
+
+    const target = new URL(window.location.href);
+
+    if (Number.isInteger(Number(calibrationId)) && Number(calibrationId) > 0) {
+        target.pathname = target.pathname.replace(/\/calibrations\/\d+(?:\/.*)?$/, `/calibrations/${Number(calibrationId)}`);
+    }
+
+    target.searchParams.set('completion_transition', '1');
+    target.searchParams.set('tab', 'detail');
+
+    if ('scrollRestoration' in history) {
+        history.scrollRestoration = 'manual';
+    }
+
+    document.scrollingElement?.scrollTo({
+        top: 0,
+        left: 0,
+        behavior: 'auto',
+    });
+
+    window.location.assign(target.toString());
+}
+
+async function confirmCancellation({ componentId, hasUnsavedChanges = false }) {
+    if (Swal.isVisible()) {
+        return;
+    }
+
+    activeCancellationScrollPosition = captureCancellationScrollPosition();
+
+    let cancellationProcessing = false;
+
+    const setCancellationProcessingState = (processing) => {
+        cancellationProcessing = processing;
+
+        const popup = Swal.getPopup();
+        const confirmButton = Swal.getConfirmButton();
+        const cancelButton = Swal.getCancelButton();
+        const reasonInput = popup?.querySelector('[data-cancellation-reason]');
+
+        if (!popup || !confirmButton || !cancelButton) {
+            return;
+        }
+
+        popup.setAttribute('aria-busy', processing ? 'true' : 'false');
+        confirmButton.disabled = processing;
+        cancelButton.disabled = processing;
+
+        if (reasonInput) {
+            reasonInput.disabled = processing;
+        }
+
+        if (processing) {
+            confirmButton.innerHTML = `${precisionCompletionLoadingIcon()}<span>Cancelling...</span>`;
+            confirmButton.setAttribute('aria-label', 'Cancelling calibration');
+
+            return;
+        }
+
+        confirmButton.innerHTML = `${precisionCancellationXButtonIcon()} Confirm Cancellation`;
+        confirmButton.removeAttribute('aria-label');
+    };
+
+    const unsavedWarning = hasUnsavedChanges
+        ? precisionSuccessInfoRow(precisionFileXIcon(), 'Unsaved changes will be discarded.')
+        : '';
+
+    const result = await Swal.fire({
+        iconHtml: precisionWarningIcon(),
+        title: 'Cancel Calibration?',
+        html: `<p class="instruments-desk-swal-precision-description">Cancelling this session will stop the calibration workflow. This action cannot be undone.</p>
+            <div class="instruments-desk-swal-precision-info-panel instruments-desk-swal-precision-cancellation-consequence-panel">
+                <div class="instruments-desk-swal-precision-cancellation-panel-title">Cancelling this session</div>
+                ${precisionSuccessInfoRow(precisionHistoryIcon(), 'Session will remain in history')}
+                ${precisionSuccessInfoRow(precisionDatabaseIcon(), 'Saved calibration data will be retained')}
+                ${precisionSuccessInfoRow(precisionFileXIcon(), 'Certificate will not be issued')}
+                ${unsavedWarning}
+            </div>
+            <div class="instruments-desk-swal-precision-cancellation-field">
+                <div class="instruments-desk-swal-precision-cancellation-label-row">
+                    <label for="swal-cancellation-reason">Cancellation Reason</label>
+                    <span class="calibration-required-indicator">Required</span>
+                </div>
+                <textarea id="swal-cancellation-reason" data-cancellation-reason class="instruments-desk-swal-precision-cancellation-input" rows="3" maxlength="5000" placeholder="Enter the cancellation reason" aria-describedby="swal-cancellation-reason-help"></textarea>
+                <p id="swal-cancellation-reason-help" class="instruments-desk-swal-precision-cancellation-helper">Required for audit trail and session history.</p>
+            </div>`,
         showCancelButton: true,
-        confirmButtonText: confirmText,
-        cancelButtonText: cancelText,
+        confirmButtonText: `${precisionCancellationXButtonIcon()} Confirm Cancellation`,
+        cancelButtonText: 'Keep Session',
         reverseButtons: true,
         focusCancel: true,
+        showLoaderOnConfirm: false,
+        allowOutsideClick: () => !cancellationProcessing,
+        allowEscapeKey: () => !cancellationProcessing,
         customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            input: 'instruments-desk-swal-input',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-cancellation',
+            icon: 'instruments-desk-swal-precision-icon instruments-desk-swal-precision-cancellation-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel',
         },
-        inputValidator: (value) => {
-            if (!value || value.trim() === '') {
-                return 'Cancellation reason is required.';
+        didOpen: () => {
+            const reasonInput = Swal.getPopup()?.querySelector('[data-cancellation-reason]');
+            const confirmButton = Swal.getConfirmButton();
+
+            if (!reasonInput || !confirmButton) {
+                return;
             }
 
-            return undefined;
+            confirmButton.disabled = true;
+            reasonInput.addEventListener('input', () => {
+                confirmButton.disabled = reasonInput.value.trim() === '' || cancellationProcessing;
+            });
+        },
+        preConfirm: async () => {
+            const reasonInput = Swal.getPopup()?.querySelector('[data-cancellation-reason]');
+            const reason = reasonInput?.value?.trim() ?? '';
+
+            if (reason === '') {
+                Swal.showValidationMessage('Cancellation reason is required.');
+
+                return undefined;
+            }
+
+            setCancellationProcessingState(true);
+
+            if (typeof componentId !== 'string') {
+                setCancellationProcessingState(false);
+                Swal.showValidationMessage('The calibration session is no longer available.');
+
+                return undefined;
+            }
+
+            const component = window.Livewire?.find(componentId);
+
+            if (!component) {
+                setCancellationProcessingState(false);
+                Swal.showValidationMessage('The calibration session is no longer available.');
+
+                return undefined;
+            }
+
+            try {
+                await component.set('cancellationReason', reason);
+                const response = await component.call('cancelSession');
+
+                if (response === false) {
+                    setCancellationProcessingState(false);
+                    Swal.showValidationMessage('Calibration could not be cancelled. Please review the session and try again.');
+
+                    return undefined;
+                }
+
+                return response;
+            } catch {
+                setCancellationProcessingState(false);
+                restoreCancellationScrollPosition();
+                Swal.showValidationMessage('Calibration could not be cancelled. Please try again.');
+
+                return undefined;
+            }
         },
     });
 
-    if (!result.isConfirmed || typeof componentId !== 'string') {
+    if (!result.isConfirmed && !cancellationProcessing) {
+        restoreCancellationScrollPosition();
+        clearCancellationScrollPosition();
         return;
     }
-
-    const component = window.Livewire?.find(componentId);
-
-    if (!component) {
-        notify('error', 'The calibration session is no longer available.');
-
-        return;
-    }
-
-    await component.set('cancellationReason', result.value);
-    await component.call('cancelSession');
 }
 
 async function confirmUserStatusChange({ componentId, userId, userName, activate = false }) {
@@ -725,39 +1445,82 @@ async function confirmStartCalibration({
     }
 
     const optionalValue = (value) => value || '—';
-    const methodDescription = calibrationMethod === 'INTERNAL'
-        ? 'Temperature and Relative Humidity will be recorded during the calibration session.'
-        : 'External calibration documents will be attached during the calibration session.';
-    let starting = false;
+    activeStartCalibrationScrollPosition = captureStartCalibrationScrollPosition();
 
-    await Swal.fire({
-        icon: 'question',
+    let starting = false;
+    const setStartingState = (isStarting) => {
+        starting = isStarting;
+
+        const popup = Swal.getPopup();
+        const confirmButton = Swal.getConfirmButton();
+        const cancelButton = Swal.getCancelButton();
+
+        if (!popup || !confirmButton || !cancelButton) {
+            return;
+        }
+
+        popup.setAttribute('aria-busy', isStarting ? 'true' : 'false');
+        confirmButton.disabled = isStarting;
+        cancelButton.disabled = isStarting;
+
+        if (isStarting) {
+            confirmButton.innerHTML = `${precisionCompletionLoadingIcon()}<span>Starting...</span>`;
+            confirmButton.setAttribute('aria-label', 'Starting calibration');
+
+            return;
+        }
+
+        confirmButton.innerHTML = `${precisionPlayButtonIcon()}<span>Start Calibration</span>`;
+        confirmButton.removeAttribute('aria-label');
+    };
+
+    const identityPanel = `<div class="instruments-desk-swal-precision-start-identity-panel">
+        <div class="instruments-desk-swal-precision-start-selected">
+            <span class="instruments-desk-swal-precision-start-icon" aria-hidden="true">${precisionInstrumentIcon()}</span>
+            <span class="instruments-desk-swal-precision-start-selected-copy">
+                <span class="instruments-desk-swal-precision-start-label">Selected instrument</span>
+                <strong>${escapeHtml(optionalValue(instrumentName))}</strong>
+            </span>
+        </div>
+        <div class="instruments-desk-swal-precision-start-grid">
+            <div><span class="instruments-desk-swal-precision-start-label">Instrument type</span><strong>${escapeHtml(optionalValue(instrumentType))}</strong></div>
+            <div><span class="instruments-desk-swal-precision-start-label">Serial number</span><strong>${escapeHtml(optionalValue(serialNumber))}</strong></div>
+        </div>
+        <div class="instruments-desk-swal-precision-start-method"><span>Calibration Method</span><strong>${escapeHtml(optionalValue(calibrationMethod))}</strong></div>
+    </div>`;
+    const environmentPanel = calibrationMethod === 'INTERNAL'
+        ? `<div class="instruments-desk-swal-precision-start-info-panel">
+            <span class="instruments-desk-swal-precision-start-info-icon" aria-hidden="true">${precisionInfoIcon()}</span>
+            <span><strong>Environment Recording</strong><br><span class="instruments-desk-swal-precision-muted">Temperature and Relative Humidity will be recorded during the calibration session.</span></span>
+        </div>`
+        : '';
+
+    const result = await Swal.fire({
+        iconHtml: precisionCompletionIcon(),
         title: 'Start Calibration?',
         html: `
-            <p class="instruments-desk-swal-text">Are you sure you want to start a new calibration session for this instrument?</p>
-            <div class="instruments-desk-swal-record">
-                <p><strong>Instrument Name:</strong> ${escapeHtml(optionalValue(instrumentName))}</p>
-                <p><strong>Instrument Type:</strong> ${escapeHtml(optionalValue(instrumentType))}</p>
-                <p><strong>Serial Number:</strong> ${escapeHtml(optionalValue(serialNumber))}</p>
-                <p><strong>Calibration Method:</strong> <strong>${escapeHtml(calibrationMethod)}</strong></p>
-            </div>
-            <p class="instruments-desk-swal-publish-warning">${escapeHtml(methodDescription)}</p>
+            <p class="instruments-desk-swal-precision-description">A new calibration session will be created for the following instrument.</p>
+            ${identityPanel}
+            ${environmentPanel}
         `,
         showCancelButton: true,
-        confirmButtonText: 'Yes, Start Calibration',
+        confirmButtonText: `${precisionPlayButtonIcon()}<span>Start Calibration</span>`,
         cancelButtonText: 'Cancel',
         reverseButtons: true,
         focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
+        showLoaderOnConfirm: false,
+        allowOutsideClick: () => !starting,
+        allowEscapeKey: () => !starting,
         customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-start',
+            icon: 'instruments-desk-swal-precision-icon instruments-desk-swal-precision-start-icon-container',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions instruments-desk-swal-precision-start-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm instruments-desk-swal-precision-start-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel instruments-desk-swal-precision-start-cancel',
         },
+        buttonsStyling: false,
         preConfirm: async () => {
             if (starting) {
                 return undefined;
@@ -771,61 +1534,183 @@ async function confirmStartCalibration({
                 return undefined;
             }
 
-            starting = true;
+            setStartingState(true);
 
             try {
                 const response = await component.call('startCalibration');
 
                 if (response?.started === false) {
-                    starting = false;
+                    setStartingState(false);
+                    restoreStartCalibrationScrollPosition();
                     Swal.showValidationMessage(response.message ?? 'Calibration could not be started. Please try again.');
 
                     return undefined;
                 }
 
+                clearStartCalibrationScrollPosition();
+
                 return response;
             } catch (error) {
-                starting = false;
+                setStartingState(false);
+                restoreStartCalibrationScrollPosition();
                 Swal.showValidationMessage('Calibration could not be started. Please try again.');
 
                 return undefined;
             }
         },
     });
+
+    if (!result.isConfirmed && !starting) {
+        restoreStartCalibrationScrollPosition();
+        clearStartCalibrationScrollPosition();
+    }
 }
 
-async function confirmCompletion({ componentId, completionMethod, title, text, confirmText, cancelText }) {
+async function confirmCompletion({ componentId, completionMethod, completionType = 'internal', title, text, confirmText, cancelText }) {
+    if (title !== 'Complete Calibration') {
+        const result = await Swal.fire({
+            icon: 'warning',
+            title,
+            text,
+            showCancelButton: true,
+            confirmButtonText: confirmText,
+            cancelButtonText: cancelText,
+            reverseButtons: true,
+            focusCancel: true,
+            customClass: {
+                popup: 'instruments-desk-swal-modal',
+                title: 'instruments-desk-swal-title',
+                htmlContainer: 'instruments-desk-swal-text',
+                confirmButton: 'instruments-desk-swal-confirm',
+                cancelButton: 'instruments-desk-swal-cancel',
+            },
+        });
+
+        if (!result.isConfirmed || typeof componentId !== 'string' || typeof completionMethod !== 'string') {
+            return;
+        }
+
+        const component = window.Livewire?.find(componentId);
+
+        if (!component) {
+            notify('error', 'The calibration session is no longer available.');
+
+            return;
+        }
+
+        await component.call(completionMethod);
+
+        return;
+    }
+
+    activeCompletionScrollPosition = captureCompletionScrollPosition();
+
+    let completionProcessing = false;
+
+    const setCompletionProcessingState = (processing) => {
+        completionProcessing = processing;
+
+        const popup = Swal.getPopup();
+        const confirmButton = Swal.getConfirmButton();
+        const cancelButton = Swal.getCancelButton();
+
+        if (!popup || !confirmButton || !cancelButton) {
+            return;
+        }
+
+        popup.setAttribute('aria-busy', processing ? 'true' : 'false');
+        confirmButton.disabled = processing;
+        cancelButton.disabled = processing;
+
+        if (processing) {
+            confirmButton.innerHTML = `${precisionCompletionLoadingIcon()}<span>Completing...</span>`;
+            confirmButton.setAttribute('aria-label', 'Completing calibration');
+
+            return;
+        }
+
+        confirmButton.innerHTML = `${precisionCompletionCheckButtonIcon()} Confirm Completion`;
+        confirmButton.removeAttribute('aria-label');
+    };
+
+    const isExternalCompletion = completionType === 'external';
+    const completionDescription = isExternalCompletion
+        ? 'All changes have been saved. Are you ready to finalize this external calibration session?'
+        : 'All changes have been saved. Are you ready to finalize this calibration session?';
+    const completionInformation = isExternalCompletion
+        ? `${precisionSuccessInfoRow(precisionCompletionIcon(), 'Calibration information will be finalized')}
+                ${precisionSuccessInfoRow(precisionCertificateIcon(), 'Saved vendor certificate will be retained')}
+                ${precisionSuccessInfoRow(precisionLockIcon(), 'Session will become read-only')}`
+        : precisionSuccessInfoRow(precisionLockIcon(), '<strong>Finalizing this session</strong><br><span class="instruments-desk-swal-precision-muted">Calibration results will become read-only and the calibration certificate will be generated.</span>');
+
     const result = await Swal.fire({
-        icon: 'warning',
-        title,
-        text,
+        iconHtml: precisionCompletionIcon(),
+        title: 'Complete Calibration?',
+        html: `<p class="instruments-desk-swal-precision-description">${completionDescription}</p>
+            <div class="instruments-desk-swal-precision-info-panel instruments-desk-swal-precision-completion-info-panel">
+                ${completionInformation}
+            </div>`,
         showCancelButton: true,
-        confirmButtonText: confirmText,
-        cancelButtonText: cancelText,
+        confirmButtonText: `${precisionCompletionCheckButtonIcon()} Confirm Completion`,
+        cancelButtonText: 'Continue Recording',
         reverseButtons: true,
         focusCancel: true,
+        showLoaderOnConfirm: false,
+        allowOutsideClick: () => !completionProcessing,
+        allowEscapeKey: () => !completionProcessing,
         customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-completion',
+            icon: 'instruments-desk-swal-precision-icon instruments-desk-swal-precision-confirm-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel',
+        },
+        buttonsStyling: false,
+        preConfirm: async () => {
+            setCompletionProcessingState(true);
+
+            if (typeof componentId !== 'string' || typeof completionMethod !== 'string') {
+                setCompletionProcessingState(false);
+                Swal.showValidationMessage('The calibration session is no longer available.');
+
+                return undefined;
+            }
+
+            const component = window.Livewire?.find(componentId);
+
+            if (!component) {
+                setCompletionProcessingState(false);
+                Swal.showValidationMessage('The calibration session is no longer available.');
+
+                return undefined;
+            }
+
+            try {
+                const response = await component.call(completionMethod);
+
+                if (response === false) {
+                    setCompletionProcessingState(false);
+                    Swal.showValidationMessage('Calibration could not be completed. Please review the session and try again.');
+
+                    return undefined;
+                }
+
+                return response;
+            } catch {
+                setCompletionProcessingState(false);
+                Swal.showValidationMessage('Calibration could not be completed. Please try again.');
+
+                return undefined;
+            }
         },
     });
 
-    if (!result.isConfirmed || typeof componentId !== 'string' || typeof completionMethod !== 'string') {
-        return;
+    if (!result.isConfirmed && !completionProcessing) {
+        restoreCompletionScrollPosition();
+        clearCompletionScrollPosition();
     }
-
-    const component = window.Livewire?.find(componentId);
-
-    if (!component) {
-        notify('error', 'The calibration session is no longer available.');
-
-        return;
-    }
-
-    await component.call(completionMethod);
 }
 
 async function confirmActivityRemoval({ componentId, activityId, activityName, title, text, confirmText, cancelText }) {
@@ -860,7 +1745,7 @@ async function confirmActivityRemoval({ componentId, activityId, activityName, t
     }
 
     await component.set('removingActivityId', Number(activityId));
-    await component.call('removeActivity');
+    await component.call('removePendingActivity');
 }
 
 async function confirmStandardRemoval({ componentId, standardId, standardName, title, text, confirmText, cancelText }) {
@@ -910,38 +1795,38 @@ async function confirmStandardAssignmentRemoval({ componentId, assignmentId, sta
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     let removing = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Remove Standard Assignment?',
-        html: `<p class="instruments-desk-swal-text">Remove <strong>${escapeHtml(standardName || 'this standard')}</strong> from the current Instrument Type?</p><p class="instruments-desk-swal-text">The Standard Master record will remain registered.</p>`,
-        showCancelButton: true,
-        confirmButtonText: 'Remove Assignment',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive test-component-destructive',
+            icon: 'assignment',
+            title: 'Remove Standard Assignment?',
+            description: `Remove <strong>${escapeHtml(standardName || 'this standard')}</strong> from the current Instrument Type?`,
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Assignment only',
+                body: 'The Standard Master record will remain registered.',
+                tone: 'warning',
+                icon: 'assignment',
+            }),
+            confirmButtonText: 'Remove Assignment',
+            showLoaderOnConfirm: false,
+        }),
         preConfirm: async () => {
             if (removing) {
                 return undefined;
             }
 
             removing = true;
+            restoreProcessing = beginPrecisionProcessing('Removing...');
 
             try {
                 const response = await component.call('removeAssignment', Number(assignmentId));
 
                 if (!response?.removed) {
                     removing = false;
+                    restoreProcessing();
                     Swal.showValidationMessage(response?.message ?? 'The standard assignment could not be removed.');
 
                     return undefined;
@@ -950,6 +1835,7 @@ async function confirmStandardAssignmentRemoval({ componentId, assignmentId, sta
                 return response;
             } catch (error) {
                 removing = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The standard assignment could not be removed. Please try again.');
 
                 return undefined;
@@ -958,10 +1844,14 @@ async function confirmStandardAssignmentRemoval({ componentId, assignmentId, sta
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         toast.fire({
             icon: 'success',
-            title: 'Standard Assignment Removed',
+            title: 'Assignment Removed',
+            text: 'The standard assignment was removed successfully.',
         });
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -986,46 +1876,42 @@ async function confirmStandardAssignment({
     }
 
     const optionalValue = (value) => value || '—';
+    const modalSuspension = suspendOriginatingModal(componentId);
     let assigning = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'question',
-        title: 'Assign This Standard?',
-        html: `
-            <p class="instruments-desk-swal-text">Are you sure you want to assign this standard to the current Instrument Type?</p>
-            <div class="instruments-desk-swal-record">
-                <p><strong>Standard ID:</strong> ${escapeHtml(optionalValue(standardCode))}</p>
-                <p><strong>Instrument Name:</strong> ${escapeHtml(optionalValue(instrumentName))}</p>
-                <p><strong>Type / Specification:</strong> ${escapeHtml(optionalValue(typeSpecification))}</p>
-                <p><strong>Serial Number:</strong> ${escapeHtml(optionalValue(serialNumber))}</p>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Assign Standard',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'assignment',
+            title: 'Assign This Standard?',
+            description: 'Assign this standard to the current Instrument Type?',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Assignment scope',
+                body: `
+                    <span>Standard ID: ${escapeHtml(optionalValue(standardCode))}</span><br>
+                    <span>Instrument: ${escapeHtml(optionalValue(instrumentName))}</span><br>
+                    <span>Type / Specification: ${escapeHtml(optionalValue(typeSpecification))}</span><br>
+                    <span>Serial Number: ${escapeHtml(optionalValue(serialNumber))}</span>
+                `,
+                icon: 'assignment',
+            }),
+            confirmButtonText: 'Assign Standard',
+            showLoaderOnConfirm: false,
+        }),
         preConfirm: async () => {
             if (assigning) {
                 return undefined;
             }
 
             assigning = true;
+            restoreProcessing = beginPrecisionProcessing('Assigning...');
 
             try {
                 const response = await component.call('assignStandard');
 
                 if (!response?.assigned) {
                     assigning = false;
+                    restoreProcessing();
                     Swal.showValidationMessage(response?.message ?? 'The standard could not be assigned. Please try again.');
 
                     return undefined;
@@ -1034,6 +1920,7 @@ async function confirmStandardAssignment({
                 return response;
             } catch (error) {
                 assigning = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The standard could not be assigned. Please try again.');
 
                 return undefined;
@@ -1042,11 +1929,13 @@ async function confirmStandardAssignment({
     });
 
     if (!result.isConfirmed) {
+        restoreOriginatingModal(modalSuspension);
         await component.call('clearSelection');
 
         return;
     }
 
+    releaseOriginatingModal(modalSuspension);
     toast.fire({
         icon: 'success',
         title: 'Standard Assigned Successfully!',
@@ -1067,38 +1956,35 @@ async function confirmNewStandardCreation({ componentId, instrumentName }) {
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     let creating = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'question',
-        title: 'Create New Standard?',
-        html: `<p class="instruments-desk-swal-text">Are you sure you want to create this standard?</p><p class="instruments-desk-swal-text"><strong>${escapeHtml(instrumentName ?? '')}</strong></p>`,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Create Standard',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            title: 'Create Standard',
+            description: 'Create this new Standard Master record?',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Standard',
+                body: `<strong>${escapeHtml(instrumentName ?? '')}</strong>`,
+            }),
+            confirmButtonText: 'Create Standard',
+            showLoaderOnConfirm: false,
+        }),
         preConfirm: async () => {
             if (creating) {
                 return undefined;
             }
 
             creating = true;
+            restoreProcessing = beginPrecisionProcessing('Creating...');
 
             try {
                 const response = await component.call('createStandard');
 
                 if (!response?.created) {
                     creating = false;
+                    restoreProcessing();
 
                     if (response?.validation) {
                         Swal.close();
@@ -1114,6 +2000,7 @@ async function confirmNewStandardCreation({ componentId, instrumentName }) {
                 return response;
             } catch (error) {
                 creating = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The standard could not be created. Please try again.');
 
                 return undefined;
@@ -1121,13 +2008,19 @@ async function confirmNewStandardCreation({ componentId, instrumentName }) {
         },
     });
 
-    if (result.isConfirmed) {
-        toast.fire({
-            icon: 'success',
-            title: 'Standard Created Successfully!',
-            text: 'The new standard has been added to the Standard Master.',
-        });
+    if (!result.isConfirmed) {
+        restoreOriginatingModal(modalSuspension);
+
+        return;
     }
+
+    releaseOriginatingModal(modalSuspension);
+
+    toast.fire({
+        icon: 'success',
+        title: 'Standard Created',
+        text: 'The new standard has been added to the Standard Master.',
+    });
 }
 
 async function confirmStandardMasterSave({ componentId, mode, standardId, instrumentName }) {
@@ -1143,39 +2036,38 @@ async function confirmStandardMasterSave({ componentId, mode, standardId, instru
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     const editing = mode === 'update';
     let saving = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'question',
-        title: editing ? 'Update This Standard?' : 'Create New Standard?',
-        html: `<p class="instruments-desk-swal-text">${editing ? 'Are you sure you want to save these changes?' : 'Are you sure you want to create this standard?'}</p><p class="instruments-desk-swal-text"><strong>${escapeHtml(instrumentName ?? '')}</strong>${editing && standardId ? `<br>Standard ID: ${escapeHtml(String(standardId))}` : ''}</p>`,
-        showCancelButton: true,
-        confirmButtonText: editing ? 'Yes, Save Changes' : 'Yes, Create Standard',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: editing ? 'save' : 'standard',
+            title: editing ? 'Save Standard' : 'Create Standard',
+            description: editing ? 'Save the changes to this Standard Master record?' : 'Create this new Standard Master record?',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Standard',
+                body: `<strong>${escapeHtml(instrumentName ?? '')}</strong>${editing && standardId ? `<br>Standard ID: ${escapeHtml(String(standardId))}` : ''}`,
+                icon: editing ? 'database' : 'standard',
+            }),
+            confirmButtonText: editing ? 'Save Changes' : 'Create Standard',
+            showLoaderOnConfirm: false,
+        }),
         preConfirm: async () => {
             if (saving) {
                 return undefined;
             }
 
             saving = true;
+            restoreProcessing = beginPrecisionProcessing(editing ? 'Saving...' : 'Creating...');
 
             try {
                 const response = await component.call('saveStandard');
 
                 if (!response?.created && !response?.updated) {
                     saving = false;
+                    restoreProcessing();
 
                     if (response?.validation) {
                         Swal.close();
@@ -1191,6 +2083,7 @@ async function confirmStandardMasterSave({ componentId, mode, standardId, instru
                 return response;
             } catch (error) {
                 saving = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The standard could not be saved. Please try again.');
 
                 return undefined;
@@ -1198,12 +2091,18 @@ async function confirmStandardMasterSave({ componentId, mode, standardId, instru
         },
     });
 
-    if (result.isConfirmed) {
-        toast.fire({
-            icon: 'success',
-            title: editing ? 'Standard Updated Successfully!' : 'Standard Created Successfully!',
-        });
+    if (!result.isConfirmed) {
+        restoreOriginatingModal(modalSuspension);
+
+        return;
     }
+
+    releaseOriginatingModal(modalSuspension);
+    toast.fire({
+        icon: 'success',
+        title: editing ? 'Standard Updated' : 'Standard Created',
+        text: editing ? 'Standard information saved successfully.' : 'The new standard has been added to the Standard Master.',
+    });
 }
 
 async function confirmStandardMasterDelete({ componentId, standardId, standardCode, instrumentName, serialNumber }) {
@@ -1219,38 +2118,46 @@ async function confirmStandardMasterDelete({ componentId, standardId, standardCo
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     let deleting = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Delete This Standard?',
+        icon: 'info',
+        iconHtml: precisionFeedbackIcon('danger'),
+        title: 'Delete Standard?',
         html: `<p class="instruments-desk-swal-text">Are you sure you want to delete this standard?</p><div class="instruments-desk-swal-record"><p><strong>Standard ID:</strong> ${escapeHtml(standardCode ?? standardId ?? '—')}</p><p><strong>Instrument Name:</strong> ${escapeHtml(instrumentName ?? '—')}</p><p><strong>Serial Number:</strong> ${escapeHtml(serialNumber || '—')}</p></div>`,
         showCancelButton: true,
         confirmButtonText: 'Yes, Delete Standard',
         cancelButtonText: 'Cancel',
         reverseButtons: true,
         focusCancel: true,
-        showLoaderOnConfirm: true,
+        showLoaderOnConfirm: false,
         allowOutsideClick: () => !Swal.isLoading(),
         allowEscapeKey: () => !Swal.isLoading(),
         customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-destructive',
+            icon: 'instruments-desk-swal-precision-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel',
         },
+        buttonsStyling: false,
         preConfirm: async () => {
             if (deleting) {
                 return undefined;
             }
 
             deleting = true;
+            restoreProcessing = beginPrecisionProcessing('Deleting...');
 
             try {
                 const response = await component.call('removeStandard');
 
                 if (!response?.deleted) {
                     deleting = false;
+                    restoreProcessing();
                     Swal.showValidationMessage(response?.message ?? 'The standard could not be deleted.');
 
                     return undefined;
@@ -1259,6 +2166,7 @@ async function confirmStandardMasterDelete({ componentId, standardId, standardCo
                 return response;
             } catch (error) {
                 deleting = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The standard could not be deleted. Please try again.');
 
                 return undefined;
@@ -1267,10 +2175,14 @@ async function confirmStandardMasterDelete({ componentId, standardId, standardCo
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         toast.fire({
             icon: 'success',
-            title: 'Standard Deleted Successfully!',
+            title: 'Standard Deleted',
+            text: 'The Standard Master record was deleted successfully.',
         });
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1294,26 +2206,30 @@ async function confirmStandardMasterDiscard({ componentId }) {
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Discard Changes?',
-        text: 'Your unsaved changes will be lost.',
-        showCancelButton: true,
-        confirmButtonText: 'Discard Changes',
-        cancelButtonText: 'Keep Editing',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'management-unsaved',
+            icon: 'warning',
+            title: 'Discard Changes?',
+            description: 'You have unsaved changes in this form.',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Your changes will be lost',
+                body: 'Closing this form without saving will discard your unsaved changes.',
+                tone: 'warning',
+                icon: 'warning',
+            }),
+            confirmButtonText: 'Discard Changes',
+            cancelButtonText: 'Continue Editing',
+            reverseButtons: false,
+        }),
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         await component.call('cancelForm');
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1330,39 +2246,47 @@ async function confirmActivityMasterSave({ componentId, mode, activityId, activi
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     const editing = mode === 'update';
     let saving = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'question',
-        title: editing ? 'Update This Activity?' : 'Create New Activity?',
+        icon: 'info',
+        iconHtml: precisionFeedbackIcon(editing ? 'save' : 'standard'),
+        title: editing ? 'Save Activity' : 'Create Activity',
         html: `<p class="instruments-desk-swal-text">${editing ? 'Are you sure you want to save these changes?' : 'Are you sure you want to create this activity?'}</p><p class="instruments-desk-swal-text">${editing && activityCode ? `<strong>Activity Code:</strong> ${escapeHtml(activityCode)}<br>` : ''}<strong>Activity Name:</strong> ${escapeHtml(activityName ?? '')}</p>`,
         showCancelButton: true,
         confirmButtonText: editing ? 'Yes, Save Changes' : 'Yes, Create Activity',
         cancelButtonText: 'Cancel',
         reverseButtons: true,
         focusCancel: true,
-        showLoaderOnConfirm: true,
+        showLoaderOnConfirm: false,
         allowOutsideClick: () => !Swal.isLoading(),
         allowEscapeKey: () => !Swal.isLoading(),
         customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-standard',
+            icon: 'instruments-desk-swal-precision-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel',
         },
+        buttonsStyling: false,
         preConfirm: async () => {
             if (saving) {
                 return undefined;
             }
 
             saving = true;
+            restoreProcessing = beginPrecisionProcessing(editing ? 'Saving...' : 'Creating...');
 
             try {
                 const response = await component.call('saveActivity');
 
                 if (!response?.created && !response?.updated) {
                     saving = false;
+                    restoreProcessing();
 
                     if (response?.validation) {
                         Swal.close();
@@ -1378,6 +2302,7 @@ async function confirmActivityMasterSave({ componentId, mode, activityId, activi
                 return response;
             } catch (error) {
                 saving = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The activity could not be saved. Please try again.');
 
                 return undefined;
@@ -1385,12 +2310,18 @@ async function confirmActivityMasterSave({ componentId, mode, activityId, activi
         },
     });
 
-    if (result.isConfirmed) {
-        toast.fire({
-            icon: 'success',
-            title: editing ? 'Activity Updated Successfully!' : 'Activity Created Successfully!',
-        });
+    if (!result.isConfirmed) {
+        restoreOriginatingModal(modalSuspension);
+
+        return;
     }
+
+    releaseOriginatingModal(modalSuspension);
+    toast.fire({
+        icon: 'success',
+        title: editing ? 'Activity Updated' : 'Activity Created',
+        text: editing ? 'Activity information saved successfully.' : 'The new activity has been added to the Activity Master.',
+    });
 }
 
 async function confirmActivityMasterStatus({ componentId, activityId, activityCode, activityName, activate }) {
@@ -1406,32 +2337,39 @@ async function confirmActivityMasterStatus({ componentId, activityId, activityCo
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     let processing = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'warning',
-        title: activate ? 'Reactivate This Activity?' : 'Deactivate This Activity?',
+        icon: 'info',
+        iconHtml: precisionFeedbackIcon(activate ? 'standard' : 'warning'),
+        title: activate ? 'Activate Activity' : 'Deactivate Activity',
         html: `<p class="instruments-desk-swal-text">${activate ? 'Are you sure you want to reactivate this activity?' : 'Are you sure you want to deactivate this activity?'}</p><p class="instruments-desk-swal-text"><strong>Activity Code:</strong> ${escapeHtml(activityCode ?? '—')}<br><strong>Activity Name:</strong> ${escapeHtml(activityName ?? '—')}</p>${activate ? '' : '<p class="instruments-desk-swal-text">This activity will no longer be available for new selections. Existing calibration history will be preserved.</p>'}`,
         showCancelButton: true,
         confirmButtonText: activate ? 'Yes, Reactivate' : 'Yes, Deactivate',
         cancelButtonText: 'Cancel',
         reverseButtons: true,
         focusCancel: true,
-        showLoaderOnConfirm: true,
+        showLoaderOnConfirm: false,
         allowOutsideClick: () => !Swal.isLoading(),
         allowEscapeKey: () => !Swal.isLoading(),
         customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
+            popup: `instruments-desk-swal-precision instruments-desk-swal-precision-${activate ? 'standard' : 'warning'}`,
+            icon: 'instruments-desk-swal-precision-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel',
         },
+        buttonsStyling: false,
         preConfirm: async () => {
             if (processing) {
                 return undefined;
             }
 
             processing = true;
+            restoreProcessing = beginPrecisionProcessing(activate ? 'Activating...' : 'Deactivating...');
 
             try {
                 const response = await component.call(activate ? 'activateActivity' : 'deactivateActivity', Number(activityId));
@@ -1439,6 +2377,7 @@ async function confirmActivityMasterStatus({ componentId, activityId, activityCo
 
                 if (!successful) {
                     processing = false;
+                    restoreProcessing();
                     Swal.showValidationMessage(response?.message ?? 'The activity status could not be changed.');
 
                     return undefined;
@@ -1447,6 +2386,7 @@ async function confirmActivityMasterStatus({ componentId, activityId, activityCo
                 return response;
             } catch (error) {
                 processing = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The activity status could not be changed. Please try again.');
 
                 return undefined;
@@ -1455,10 +2395,14 @@ async function confirmActivityMasterStatus({ componentId, activityId, activityCo
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         toast.fire({
             icon: 'success',
-            title: activate ? 'Activity Reactivated Successfully!' : 'Activity Deactivated Successfully!',
+            title: activate ? 'Activity Activated' : 'Activity Deactivated',
+            text: activate ? 'The activity is available for new selections.' : 'The activity was deactivated successfully.',
         });
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1475,38 +2419,46 @@ async function confirmActivityMasterDelete({ componentId, activityId, activityCo
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     let deleting = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Delete This Activity?',
+        icon: 'info',
+        iconHtml: precisionFeedbackIcon('danger'),
+        title: 'Delete Activity?',
         html: `<p class="instruments-desk-swal-text">Are you sure you want to delete this activity?</p><p class="instruments-desk-swal-text"><strong>Activity Code:</strong> ${escapeHtml(activityCode ?? '—')}<br><strong>Activity Name:</strong> ${escapeHtml(activityName ?? '—')}</p>`,
         showCancelButton: true,
         confirmButtonText: 'Yes, Delete Activity',
         cancelButtonText: 'Cancel',
         reverseButtons: true,
         focusCancel: true,
-        showLoaderOnConfirm: true,
+        showLoaderOnConfirm: false,
         allowOutsideClick: () => !Swal.isLoading(),
         allowEscapeKey: () => !Swal.isLoading(),
         customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
+            popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-destructive',
+            icon: 'instruments-desk-swal-precision-icon',
+            title: 'instruments-desk-swal-precision-title',
+            htmlContainer: 'instruments-desk-swal-precision-content',
+            actions: 'instruments-desk-swal-precision-actions',
+            confirmButton: 'instruments-desk-swal-precision-confirm',
+            cancelButton: 'instruments-desk-swal-precision-cancel',
         },
+        buttonsStyling: false,
         preConfirm: async () => {
             if (deleting) {
                 return undefined;
             }
 
             deleting = true;
+            restoreProcessing = beginPrecisionProcessing('Deleting...');
 
             try {
                 const response = await component.call('removeActivity');
 
                 if (!response?.deleted) {
                     deleting = false;
+                    restoreProcessing();
                     Swal.showValidationMessage(response?.message ?? 'The activity could not be deleted.');
 
                     return undefined;
@@ -1515,6 +2467,7 @@ async function confirmActivityMasterDelete({ componentId, activityId, activityCo
                 return response;
             } catch (error) {
                 deleting = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The activity could not be deleted. Please try again.');
 
                 return undefined;
@@ -1523,10 +2476,14 @@ async function confirmActivityMasterDelete({ componentId, activityId, activityCo
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         toast.fire({
             icon: 'success',
-            title: 'Activity Deleted Successfully!',
+            title: 'Activity Deleted',
+            text: 'The Activity Master record was deleted successfully.',
         });
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1550,26 +2507,30 @@ async function confirmActivityMasterDiscard({ componentId }) {
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Discard Changes?',
-        text: 'Your unsaved changes will be lost.',
-        showCancelButton: true,
-        confirmButtonText: 'Discard Changes',
-        cancelButtonText: 'Keep Editing',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'management-unsaved',
+            icon: 'warning',
+            title: 'Discard Changes?',
+            description: 'You have unsaved changes in this form.',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Your changes will be lost',
+                body: 'Closing this form without saving will discard your unsaved changes.',
+                tone: 'warning',
+                icon: 'warning',
+            }),
+            confirmButtonText: 'Discard Changes',
+            cancelButtonText: 'Continue Editing',
+            reverseButtons: false,
+        }),
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         await component.call('cancelForm');
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1586,10 +2547,24 @@ async function confirmIdentityUpdate({ componentId, instrumentName }) {
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     let saving = false;
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'question',
-        title: 'Save Instrument Identity Changes?',
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'identity',
+            title: 'Save Instrument Identity',
+            description: 'Save these instrument identity changes?',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Instrument',
+                body: `<strong>${escapeHtml(instrumentName ?? '')}</strong>`,
+                icon: 'identity',
+            }),
+            confirmButtonText: 'Save Changes',
+            showLoaderOnConfirm: false,
+        }),
+        /*
         html: `<p class="instruments-desk-swal-text">Are you sure you want to save these identity changes?</p><p class="instruments-desk-swal-text"><strong>Instrument: ${escapeHtml(instrumentName ?? '')}</strong></p>`,
         showCancelButton: true,
         confirmButtonText: 'Yes, Save Changes',
@@ -1605,19 +2580,21 @@ async function confirmIdentityUpdate({ componentId, instrumentName }) {
             htmlContainer: 'instruments-desk-swal-text',
             confirmButton: 'instruments-desk-swal-confirm',
             cancelButton: 'instruments-desk-swal-cancel',
-        },
+        },*/
         preConfirm: async () => {
             if (saving) {
                 return undefined;
             }
 
             saving = true;
+            restoreProcessing = beginPrecisionProcessing('Saving...');
 
             try {
                 const response = await component.call('saveIdentity');
 
                 if (!response?.saved) {
                     saving = false;
+                    restoreProcessing();
 
                     if (response?.validation) {
                         Swal.close();
@@ -1633,6 +2610,7 @@ async function confirmIdentityUpdate({ componentId, instrumentName }) {
                 return response;
             } catch (error) {
                 saving = false;
+                restoreProcessing();
                 Swal.showValidationMessage('The instrument identity could not be saved. Please try again.');
 
                 return undefined;
@@ -1641,11 +2619,14 @@ async function confirmIdentityUpdate({ componentId, instrumentName }) {
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         toast.fire({
             icon: 'success',
-            title: 'Instrument Identity Updated!',
+            title: 'Instrument Identity Updated',
             text: 'The instrument identity has been updated successfully.',
         });
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1669,26 +2650,30 @@ async function confirmIdentityDiscard({ componentId }) {
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Discard Changes?',
-        text: 'Your unsaved identity changes will be lost.',
-        showCancelButton: true,
-        confirmButtonText: 'Discard Changes',
-        cancelButtonText: 'Keep Editing',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'management-unsaved',
+            icon: 'warning',
+            title: 'Discard Changes?',
+            description: 'You have unsaved changes in this form.',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Your changes will be lost',
+                body: 'Closing this form without saving will discard your unsaved changes.',
+                tone: 'warning',
+                icon: 'warning',
+            }),
+            confirmButtonText: 'Discard Changes',
+            cancelButtonText: 'Continue Editing',
+            reverseButtons: false,
+        }),
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         await component.call('cancelEditingIdentity');
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1714,26 +2699,30 @@ async function confirmStandardDiscard({ componentId }) {
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Discard Changes?',
-        text: 'Your unsaved standard information will be lost.',
-        showCancelButton: true,
-        confirmButtonText: 'Discard Changes',
-        cancelButtonText: 'Keep Editing',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'management-unsaved',
+            icon: 'warning',
+            title: 'Discard Changes?',
+            description: 'You have unsaved changes in this form.',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Your changes will be lost',
+                body: 'Closing this form without saving will discard your unsaved changes.',
+                tone: 'warning',
+                icon: 'warning',
+            }),
+            confirmButtonText: 'Discard Changes',
+            cancelButtonText: 'Continue Editing',
+            reverseButtons: false,
+        }),
     });
 
     if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
         await component.call('cancelAddingStandard');
+    } else {
+        restoreOriginatingModal(modalSuspension);
     }
 }
 
@@ -1838,60 +2827,34 @@ async function confirmTestTablePublish({ componentId, profileId, profileName, ve
     }
 
     let publishing = false;
-
+    let restoreProcessing = () => {};
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Publish Test Table Version?',
-        html: `
-            <div class="instruments-desk-swal-publish-content">
-                <p class="instruments-desk-swal-publish-question">
-                    Are you sure you want to publish this draft as the active version?
-                </p>
-
-                <dl class="instruments-desk-swal-publish-details">
-                    <div>
-                        <dt>Test Table</dt>
-                        <dd>${escapeHtml(profileName ?? 'Selected test table')}</dd>
-                    </div>
-                    <div>
-                        <dt>Version</dt>
-                        <dd>${escapeHtml(version ?? 'Draft')}</dd>
-                    </div>
-                </dl>
-
-                <p class="instruments-desk-swal-publish-warning">
-                    Once published, this version becomes read-only. Further changes require creating a new draft version.
-                </p>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Publish Version',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal instruments-desk-swal-publish',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-publish-container',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'standard',
+            title: 'Publish Test Table Version?',
+            description: 'This draft will become the active version. Historical calibration records will remain unchanged.',
+            infoHtml: precisionFeedbackPanel({
+                heading: escapeHtml(profileName ?? 'Selected test table'),
+                body: `Version: ${escapeHtml(version ?? 'Draft')}`,
+                icon: 'standard',
+            }),
+            confirmButtonText: 'Publish Version',
+        }),
         preConfirm: async () => {
             if (publishing) {
                 return false;
             }
 
             publishing = true;
+            restoreProcessing = beginPrecisionProcessing('Publishing...');
 
             try {
                 const response = await component.call('publishVersion', Number(profileId));
 
                 if (!response?.published) {
                     publishing = false;
-                    Swal.hideLoading();
+                    restoreProcessing();
                     Swal.showValidationMessage(validationMessage(response?.errors));
 
                     return false;
@@ -1900,7 +2863,8 @@ async function confirmTestTablePublish({ componentId, profileId, profileName, ve
                 return true;
             } catch (error) {
                 publishing = false;
-                Swal.showValidationMessage(error?.message ?? 'The version could not be published.');
+                restoreProcessing();
+                Swal.showValidationMessage('The version could not be published. Please try again.');
 
                 return false;
             }
@@ -1908,7 +2872,7 @@ async function confirmTestTablePublish({ componentId, profileId, profileName, ve
     });
 
     if (result.isConfirmed) {
-        notify('success', 'Version Published Successfully!');
+        toast.fire({ icon: 'success', title: 'Test Table Version Published', text: 'The selected version is now active.' });
     }
 }
 
@@ -1926,37 +2890,28 @@ async function confirmTestTableFork({ componentId, profileId, profileName, versi
     }
 
     let forking = false;
+    let restoreProcessing = () => {};
 
     const result = await Swal.fire({
-        icon: 'question',
-        title: 'Create Draft Version?',
-        html: `
-            <div class="instruments-desk-swal-text">
-                <p>Create a new draft from the active version of <strong>${escapeHtml(profileName ?? 'this test table')}</strong>?</p>
-                <p>The current ${escapeHtml(version ?? 'active')} version remains unchanged.</p>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Fork Draft',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'fork',
+            title: 'Create Draft Version?',
+            description: 'Create a new editable draft without modifying the current active version.',
+            infoHtml: precisionFeedbackPanel({
+                heading: escapeHtml(profileName ?? 'Selected test table'),
+                body: `Version: ${escapeHtml(version ?? 'Active')}`,
+                icon: 'fork',
+            }),
+            confirmButtonText: 'Create Draft',
+        }),
         preConfirm: async () => {
             if (forking) {
                 return false;
             }
 
             forking = true;
+            restoreProcessing = beginPrecisionProcessing('Creating Draft...');
 
             try {
                 await component.call('forkDraft', Number(profileId));
@@ -1964,7 +2919,8 @@ async function confirmTestTableFork({ componentId, profileId, profileName, versi
                 return true;
             } catch (error) {
                 forking = false;
-                Swal.showValidationMessage(error?.message ?? 'The draft could not be created.');
+                restoreProcessing();
+                Swal.showValidationMessage('The draft could not be created. Please try again.');
 
                 return false;
             }
@@ -1972,7 +2928,7 @@ async function confirmTestTableFork({ componentId, profileId, profileName, versi
     });
 
     if (result.isConfirmed) {
-        notify('success', 'Draft created.');
+        toast.fire({ icon: 'success', title: 'Draft Version Created', text: 'The new draft is ready to edit.' });
     }
 }
 
@@ -1990,37 +2946,29 @@ async function confirmTestTableArchive({ componentId, profileId, profileName }) 
     }
 
     let archiving = false;
+    let restoreProcessing = () => {};
 
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Archive Test Table?',
-        html: `
-            <div class="instruments-desk-swal-text">
-                <p>Archive <strong>${escapeHtml(profileName ?? 'this test table')}</strong>?</p>
-                <p>Historical calibrations stay unchanged. The table will become read-only and no longer appear among active test tables.</p>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Archive Table',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'warning',
+            icon: 'archive',
+            title: 'Archive Test Table?',
+            description: 'This table will be removed from normal selection. Historical calibration records will remain available.',
+            infoHtml: precisionFeedbackPanel({
+                heading: escapeHtml(profileName ?? 'Selected test table'),
+                body: 'Archive changes table availability, not historical calibration records.',
+                tone: 'warning',
+                icon: 'archive',
+            }),
+            confirmButtonText: 'Archive Table',
+        }),
         preConfirm: async () => {
             if (archiving) {
                 return false;
             }
 
             archiving = true;
+            restoreProcessing = beginPrecisionProcessing('Archiving...');
 
             try {
                 await component.call('archiveTestTable', Number(profileId));
@@ -2028,7 +2976,8 @@ async function confirmTestTableArchive({ componentId, profileId, profileName }) 
                 return true;
             } catch (error) {
                 archiving = false;
-                Swal.showValidationMessage(error?.message ?? 'The test table could not be archived.');
+                restoreProcessing();
+                Swal.showValidationMessage('The test table could not be archived. Please try again.');
 
                 return false;
             }
@@ -2036,7 +2985,7 @@ async function confirmTestTableArchive({ componentId, profileId, profileName }) 
     });
 
     if (result.isConfirmed) {
-        notify('success', 'Test table archived.');
+        toast.fire({ icon: 'success', title: 'Test Table Archived', text: 'The table has been archived successfully.' });
     }
 }
 
@@ -2054,44 +3003,35 @@ async function confirmTestTableRestore({ componentId, profileId, profileName }) 
     }
 
     let restoring = false;
+    let restoreProcessing = () => {};
 
     const result = await Swal.fire({
-        icon: 'question',
-        title: 'Restore Test Table?',
-        html: `
-            <div class="instruments-desk-swal-text">
-                <p>Restore <strong>${escapeHtml(profileName ?? 'this test table')}</strong> to the active test tables?</p>
-                <p>Its existing versions, columns, rows, and formulas will be preserved.</p>
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Restore Table',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'restore',
+            title: 'Restore Test Table?',
+            description: 'Restore this archived table to the available table list. Existing eligibility rules will continue to apply.',
+            infoHtml: precisionFeedbackPanel({
+                heading: escapeHtml(profileName ?? 'Selected archived test table'),
+                body: 'Existing versions, columns, rows, and formulas will be preserved.',
+                icon: 'restore',
+            }),
+            confirmButtonText: 'Restore Table',
+        }),
         preConfirm: async () => {
             if (restoring) {
                 return false;
             }
 
             restoring = true;
+            restoreProcessing = beginPrecisionProcessing('Restoring...');
 
             try {
                 const response = await component.call('restoreTestTable', Number(profileId));
 
                 if (!response?.restored) {
                     restoring = false;
-                    Swal.hideLoading();
+                    restoreProcessing();
                     Swal.showValidationMessage(validationMessage(response?.errors));
 
                     return false;
@@ -2100,7 +3040,8 @@ async function confirmTestTableRestore({ componentId, profileId, profileName }) 
                 return true;
             } catch (error) {
                 restoring = false;
-                Swal.showValidationMessage(error?.message ?? 'The test table could not be restored.');
+                restoreProcessing();
+                Swal.showValidationMessage('The test table could not be restored. Please try again.');
 
                 return false;
             }
@@ -2108,7 +3049,7 @@ async function confirmTestTableRestore({ componentId, profileId, profileName }) 
     });
 
     if (result.isConfirmed) {
-        notify('success', 'Test table restored.');
+        toast.fire({ icon: 'success', title: 'Test Table Restored', text: 'The table has been restored successfully.' });
     }
 }
 
@@ -2338,37 +3279,37 @@ async function openTestTableDeleteModal({ componentId, profileId, profileName })
     }
 
     let deleting = false;
+    let restoreProcessing = () => {};
 
     await Swal.fire({
-        icon: 'warning',
-        title: 'Delete Test Table?',
-        html: `<p class="instruments-desk-swal-text">Delete <strong>${escapeHtml(profileName ?? 'this test table')}</strong>? This action cannot be undone.</p>`,
-        showCancelButton: true,
-        confirmButtonText: 'Delete Table',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive test-component-destructive',
+            icon: 'danger',
+            title: 'Delete Test Table?',
+            description: 'This action permanently deletes the selected eligible test table and cannot be undone.',
+            infoHtml: precisionFeedbackPanel({
+                heading: escapeHtml(profileName ?? 'Selected test table'),
+                body: 'Deletion remains subject to existing usage and dependency restrictions.',
+                tone: 'danger',
+                icon: 'danger',
+            }),
+            confirmButtonText: 'Delete Table',
+            reverseButtons: false,
+        }),
         preConfirm: async () => {
             if (deleting) {
                 return undefined;
             }
 
             deleting = true;
-            Swal.showLoading();
+            restoreProcessing = beginPrecisionProcessing('Deleting...');
 
             try {
                 const response = await component.call('deleteTestTableFromModal', Number(profileId));
 
                 if (!response?.deleted) {
                     deleting = false;
-                    Swal.hideLoading();
+                    restoreProcessing();
                     Swal.showValidationMessage(validationMessage(response?.errors));
 
                     return undefined;
@@ -2377,7 +3318,7 @@ async function openTestTableDeleteModal({ componentId, profileId, profileName })
                 return response;
             } catch (error) {
                 deleting = false;
-                Swal.hideLoading();
+                restoreProcessing();
                 Swal.showValidationMessage('The test table could not be deleted. Check its usage and try again.');
 
                 return undefined;
@@ -2385,7 +3326,7 @@ async function openTestTableDeleteModal({ componentId, profileId, profileName })
         },
     }).then((result) => {
         if (result.isConfirmed) {
-            notify('success', 'Test table deleted.');
+            toast.fire({ icon: 'success', title: 'Test Table Deleted', text: 'The selected table has been deleted.' });
 
             return;
         }
@@ -2500,7 +3441,7 @@ async function openTestRowEditModal({ componentId, columns = {}, values = {} }) 
     });
 }
 
-async function confirmTestRowRemoval({ componentId, profileId, pointId }) {
+async function confirmTestRowRemoval({ componentId, profileId, pointId, profileName, pointOrder }) {
     if (typeof componentId !== 'string' || Swal.isVisible()) {
         return;
     }
@@ -2514,30 +3455,30 @@ async function confirmTestRowRemoval({ componentId, profileId, pointId }) {
     }
 
     let deleting = false;
+    let restoreProcessing = () => {};
 
     await Swal.fire({
-        icon: 'warning',
-        title: 'Delete this row?',
-        text: 'This action cannot be undone.',
-        showCancelButton: true,
-        confirmButtonText: 'Delete Row',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive test-component-destructive',
+            icon: 'danger',
+            title: 'Delete Test Row?',
+            description: 'Remove this row and its associated values from the editable draft.',
+            infoHtml: precisionFeedbackPanel({
+                heading: escapeHtml(profileName ?? 'Selected test table'),
+                body: `Row ${Number.isInteger(Number(pointOrder)) ? Number(pointOrder) : 'selected'} in the editable draft.`,
+                tone: 'danger',
+                icon: 'danger',
+            }),
+            confirmButtonText: 'Delete Row',
+            reverseButtons: false,
+        }),
         preConfirm: async () => {
             if (deleting) {
                 return undefined;
             }
 
             deleting = true;
-            Swal.showLoading();
+            restoreProcessing = beginPrecisionProcessing('Deleting...');
 
             try {
                 const response = await component.call(
@@ -2548,7 +3489,7 @@ async function confirmTestRowRemoval({ componentId, profileId, pointId }) {
 
                 if (!response?.deleted) {
                     deleting = false;
-                    Swal.hideLoading();
+                    restoreProcessing();
                     Swal.showValidationMessage(validationMessage(response?.errors));
 
                     return undefined;
@@ -2557,7 +3498,7 @@ async function confirmTestRowRemoval({ componentId, profileId, pointId }) {
                 return response;
             } catch (error) {
                 deleting = false;
-                Swal.hideLoading();
+                restoreProcessing();
                 Swal.showValidationMessage('The test row could not be deleted.');
 
                 return undefined;
@@ -2565,7 +3506,7 @@ async function confirmTestRowRemoval({ componentId, profileId, pointId }) {
         },
     }).then((result) => {
         if (result.isConfirmed) {
-            notify('success', 'Test row deleted.');
+            toast.fire({ icon: 'success', title: 'Test Row Deleted', text: 'The selected row has been deleted.' });
 
             return;
         }
@@ -2574,7 +3515,7 @@ async function confirmTestRowRemoval({ componentId, profileId, pointId }) {
     });
 }
 
-async function confirmTestColumnRemoval({ componentId, profileId, columnId, columnLabel }) {
+async function confirmTestColumnRemoval({ componentId, profileId, columnId, profileName, columnLabel }) {
     if (typeof componentId !== 'string') {
         return;
     }
@@ -2587,38 +3528,39 @@ async function confirmTestColumnRemoval({ componentId, profileId, columnId, colu
         return;
     }
 
+    const modalSuspension = suspendOriginatingModal(componentId);
     let deleting = false;
+    let restoreProcessing = () => {};
 
     await Swal.fire({
-        icon: 'warning',
-        title: 'Delete Column?',
-        html: `<p class="instruments-desk-swal-text">Delete <strong>${escapeHtml(columnLabel ?? 'this column')}</strong>? Existing point values for this column will also be removed.</p>`,
-        showCancelButton: true,
-        confirmButtonText: 'Delete Column',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive test-component-destructive',
+            icon: 'danger',
+            title: 'Delete Test Column?',
+            description: 'Remove this column and its associated point values from the editable draft.',
+            infoHtml: precisionFeedbackPanel({
+                heading: escapeHtml(profileName ?? 'Selected test table'),
+                body: `Column: ${escapeHtml(columnLabel ?? 'Selected Test Column')}. The operation remains subject to calculated-column dependency validation.`,
+                tone: 'danger',
+                icon: 'danger',
+            }),
+            confirmButtonText: 'Delete Column',
+            reverseButtons: false,
+        }),
         preConfirm: async () => {
             if (deleting) {
                 return undefined;
             }
 
             deleting = true;
-            Swal.showLoading();
+            restoreProcessing = beginPrecisionProcessing('Deleting...');
 
             try {
                 const response = await component.call('deleteTestColumnFromModal');
 
                 if (!response?.deleted) {
                     deleting = false;
-                    Swal.hideLoading();
+                    restoreProcessing();
                     Swal.showValidationMessage(validationMessage(response?.errors));
 
                     return undefined;
@@ -2627,7 +3569,7 @@ async function confirmTestColumnRemoval({ componentId, profileId, columnId, colu
                 return response;
             } catch (error) {
                 deleting = false;
-                Swal.hideLoading();
+                restoreProcessing();
                 Swal.showValidationMessage('The column could not be deleted. Check whether it is used by a calculated column.');
 
                 return undefined;
@@ -2635,11 +3577,14 @@ async function confirmTestColumnRemoval({ componentId, profileId, columnId, colu
         },
     }).then((result) => {
         if (result.isConfirmed) {
-            notify('success', 'Column deleted.');
+            toast.fire({ icon: 'success', title: 'Test Column Deleted', text: 'The selected column has been deleted.' });
+
+            restoreOriginatingModal(modalSuspension);
 
             return;
         }
 
+        restoreOriginatingModal(modalSuspension);
         component.call('cancelDeletingTestColumn');
     });
 }
@@ -2790,7 +3735,45 @@ function registerLivewireNotifications() {
         notify(type, message);
     });
 
+    window.Livewire.on('instruments-desk-calibration-saved', (payload = {}) => {
+        const root = calibrationRecordingRoot();
+        const canReconcileClientInput = recordingSaveRevision === null
+            || recordingSaveRevision === recordingClientEditRevision;
+
+        if (root && canReconcileClientInput) {
+            delete root.dataset.calibrationRecordingClientDirty;
+            recordingSaveRevision = null;
+        }
+
+        synchronizeCalibrationRecordingBeforeUnload();
+
+        showPrecisionSuccess({
+            kind: 'calibration-saved',
+            external: payload.calibrationMethod === 'external',
+            certificateSaved: payload.certificateSaved === true,
+        });
+    });
+
+    window.Livewire.on('instruments-desk-external-pdf-saved', ({ componentId }) => {
+        const root = typeof componentId === 'string'
+            ? document.querySelector(`[data-component-id="${CSS.escape(componentId)}"]`)
+            : document.querySelector('[data-component-id]');
+
+        root?.querySelectorAll('[data-external-pdf-form]').forEach((form) => {
+            clearExternalPdfSelection(form, { syncComponent: false });
+        });
+    });
+
+    window.Livewire.on('instruments-desk-test-tables-pinned', ({ tableNames, tableCount }) => {
+        showPrecisionSuccess({
+            kind: 'test-tables-pinned',
+            tableNames,
+            tableCount,
+        });
+    });
+
     window.Livewire.on('instruments-desk-terminal-success', (payload) => {
+        resetCalibrationRecordingClientTracking();
         showTerminalSuccess(payload);
     });
 
@@ -3009,9 +3992,20 @@ function registerSidebarCollapse() {
 
 function synchronizeContextualBreadcrumb() {
     const current = document.querySelector('[data-breadcrumb-current]');
+    const calibrationDetailPage = document.querySelector('[data-calibration-detail-page]');
     const activeCalibrationTab = document.querySelector('[data-calibrations-tabs] [aria-selected="true"]');
 
-    if (!current || !activeCalibrationTab) {
+    if (!current) {
+        return;
+    }
+
+    if (calibrationDetailPage?.dataset.calibrationPageTitle) {
+        current.textContent = calibrationDetailPage.dataset.calibrationPageTitle;
+
+        return;
+    }
+
+    if (!activeCalibrationTab) {
         return;
     }
 
@@ -3086,6 +4080,28 @@ function synchronizeTopLevelPageScrollPosition() {
         left: 0,
         behavior: 'auto',
     });
+}
+
+function synchronizeCalibrationCompletionScrollPosition() {
+    if (document.documentElement.dataset.completionTransition !== 'true') {
+        return;
+    }
+
+    if ('scrollRestoration' in history) {
+        history.scrollRestoration = 'manual';
+    }
+
+    const reset = () => {
+        document.scrollingElement?.scrollTo({
+            top: 0,
+            left: 0,
+            behavior: 'auto',
+        });
+    };
+
+    reset();
+    requestAnimationFrame(reset);
+    delete document.documentElement.dataset.completionTransition;
 }
 
 function setLoginLoaderVisibility(loader, visible) {
@@ -3376,42 +4392,70 @@ function restoreDashboardAnimationState(page) {
     document.documentElement.classList.remove('dashboard-animation-pending');
 }
 
-function instrumentAnimationTargets(page) {
+function managementAnimationTargets(page) {
     return [
-        page.querySelector('[data-instruments-header]'),
-        ...page.querySelectorAll('[data-instruments-stat]'),
-        page.querySelector('[data-instruments-panel]'),
-        page.querySelector('[data-instruments-toolbar]'),
-        ...page.querySelectorAll('[data-instruments-counter]'),
+        page.querySelector('[data-management-header]'),
+        page.querySelector('[data-management-tabs]'),
+        ...page.querySelectorAll('[data-management-stat]'),
+        managementContentTarget(page),
+        page.querySelector('[data-management-toolbar]'),
+        ...page.querySelectorAll('[data-management-counter]'),
     ].filter(Boolean);
 }
 
-function instrumentCounterValue(counter) {
-    const value = Number.parseInt(counter.dataset.instrumentsCounter ?? '0', 10);
+function managementCounterValue(counter) {
+    const value = Number.parseInt(counter.dataset.managementCounter ?? '0', 10);
 
     return Number.isFinite(value) ? value : 0;
 }
 
-function restoreInstrumentAnimationState(page) {
-    const targets = instrumentAnimationTargets(page);
-    const stats = [...page.querySelectorAll('[data-instruments-stat]')];
+function managementContentTarget(page) {
+    return page.querySelector('[data-management-panel]')
+        ?? page.querySelector('[data-management-table]')
+        ?? page.querySelector('[data-management-content]');
+}
 
-    page._instrumentsAnimationTimeline?.kill();
-    page._instrumentsAnimationTimeline = null;
-    page._instrumentsCounterStates = null;
+const managementSidebarIntentStorageKey = 'instrumentsDesk.managementSidebarIntent';
+
+function rememberManagementSidebarIntent(link) {
+    const targetPath = pagePath(link.href);
+
+    if (!isManagementIndexPath(targetPath)) {
+        return;
+    }
+
+    try {
+        sessionStorage.setItem(managementSidebarIntentStorageKey, JSON.stringify({
+            path: targetPath,
+            timestamp: Date.now(),
+        }));
+    } catch {
+        // Session storage may be unavailable in privacy-restricted contexts.
+    }
+}
+
+function restoreManagementAnimationState(page, restoreCounters = true) {
+    const targets = managementAnimationTargets(page);
+    const stats = [...page.querySelectorAll('[data-management-stat]')];
+
+    page._managementAnimationTimeline?.kill();
+    page._managementAnimationTimeline = null;
+    page._managementCounterStates = null;
     gsap.killTweensOf(targets);
     gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
     gsap.set(stats, { clearProps: 'transition' });
 
-    page.querySelectorAll('[data-instruments-counter]').forEach((counter) => {
-        counter.textContent = String(instrumentCounterValue(counter));
-    });
+    if (restoreCounters) {
+        page.querySelectorAll('[data-management-counter]').forEach((counter) => {
+            counter.textContent = String(managementCounterValue(counter));
+        });
+    }
 
-    document.documentElement.classList.remove('instruments-animation-pending');
+    document.documentElement.classList.remove('management-entrance-pending');
 }
 
-function initializeInstrumentsAnimations() {
-    const page = document.querySelector('[data-instruments-page]');
+function initializeManagementAnimations() {
+    const page = document.querySelector('[data-management-page]');
 
     if (!page || page.dataset.animationsInitialized === 'true') {
         return;
@@ -3419,27 +4463,30 @@ function initializeInstrumentsAnimations() {
 
     page.dataset.animationsInitialized = 'true';
 
-    if (!document.documentElement.classList.contains('instruments-animation-pending')) {
-        restoreInstrumentAnimationState(page);
+    const entrancePending = document.documentElement.classList.contains('management-entrance-pending');
+
+    if (!entrancePending) {
+        restoreManagementAnimationState(page, false);
 
         return;
     }
 
-    const header = page.querySelector('[data-instruments-header]');
-    const stats = [...page.querySelectorAll('[data-instruments-stat]')];
-    const panel = page.querySelector('[data-instruments-panel]');
-    const toolbar = page.querySelector('[data-instruments-toolbar]');
-    const counters = [...page.querySelectorAll('[data-instruments-counter]')];
-    const targets = instrumentAnimationTargets(page);
+    const header = page.querySelector('[data-management-header]');
+    const tabs = page.querySelector('[data-management-tabs]');
+    const stats = [...page.querySelectorAll('[data-management-stat]')];
+    const content = managementContentTarget(page);
+    const toolbar = page.querySelector('[data-management-toolbar]');
+    const counters = [...page.querySelectorAll('[data-management-counter]')];
+    const targets = managementAnimationTargets(page);
 
-    if (!header || stats.length === 0 || !panel || !toolbar) {
-        restoreInstrumentAnimationState(page);
+    if (!header || stats.length === 0 || !content) {
+        restoreManagementAnimationState(page);
 
         return;
     }
 
     if (prefersReducedMotion()) {
-        restoreInstrumentAnimationState(page);
+        restoreManagementAnimationState(page);
 
         return;
     }
@@ -3448,15 +4495,20 @@ function initializeInstrumentsAnimations() {
         const counterStates = counters.map((counter) => ({
             element: counter,
             state: { value: 0 },
-            target: instrumentCounterValue(counter),
+            target: managementCounterValue(counter),
         }));
 
-        page._instrumentsCounterStates = counterStates;
+        page._managementCounterStates = counterStates;
 
         gsap.set(header, { opacity: 0, y: 18 });
+        if (tabs) {
+            gsap.set(tabs, { opacity: 0, y: 10 });
+        }
         gsap.set(stats, { opacity: 0, y: 24, transition: 'none' });
-        gsap.set(panel, { opacity: 0, y: 18 });
-        gsap.set(toolbar, { opacity: 0, x: 12 });
+        gsap.set(content, { opacity: 0, y: 18 });
+        if (toolbar) {
+            gsap.set(toolbar, { opacity: 0, x: 12 });
+        }
 
         counterStates.forEach(({ element }) => {
             element.textContent = '0';
@@ -3471,30 +4523,22 @@ function initializeInstrumentsAnimations() {
                 counterStates.forEach(({ element, target }) => {
                     element.textContent = String(target);
                 });
-                page._instrumentsCounterStates = null;
-                page._instrumentsAnimationTimeline = null;
+                page._managementCounterStates = null;
+                page._managementAnimationTimeline = null;
             },
         });
 
-        page._instrumentsAnimationTimeline = timeline;
-        timeline.to(header, {
-            duration: 0.65,
-            opacity: 1,
-            y: 0,
-        }, 0).to(stats, {
-            duration: 0.75,
-            opacity: 1,
-            y: 0,
-            stagger: 0.08,
-        }, 0.12).to(panel, {
-            duration: 0.85,
-            opacity: 1,
-            y: 0,
-        }, 0.24).to(toolbar, {
-            duration: 0.6,
-            opacity: 1,
-            x: 0,
-        }, 0.32);
+        page._managementAnimationTimeline = timeline;
+        timeline.to(header, { duration: 0.65, opacity: 1, y: 0 }, 0);
+        if (tabs) {
+            timeline.to(tabs, { duration: 0.6, opacity: 1, y: 0 }, 0.08);
+        }
+        timeline.to(stats, { duration: 0.75, opacity: 1, y: 0, stagger: 0.08 }, 0.12);
+
+        timeline.to(content, { duration: 0.85, opacity: 1, y: 0, ease: 'power2.out' }, 0.24);
+        if (toolbar) {
+            timeline.to(toolbar, { duration: 0.6, opacity: 1, x: 0 }, 0.36);
+        }
 
         counterStates.forEach(({ element, state, target }, index) => {
             timeline.to(state, {
@@ -3508,11 +4552,1050 @@ function initializeInstrumentsAnimations() {
             }, 0.12 + (index * 0.08));
         });
 
-        document.documentElement.classList.remove('instruments-animation-pending');
+        document.documentElement.classList.remove('management-entrance-pending');
         timeline.play(0);
     } catch {
-        restoreInstrumentAnimationState(page);
+        restoreManagementAnimationState(page);
     }
+}
+
+function userAnimationTargets(page) {
+    return [
+        page.querySelector('[data-users-header]'),
+        ...page.querySelectorAll('[data-users-stat]'),
+        page.querySelector('[data-users-panel]'),
+        ...page.querySelectorAll('[data-users-counter]'),
+    ].filter(Boolean);
+}
+
+function userCounterValue(counter) {
+    const value = Number.parseInt(counter.dataset.usersCounter ?? '0', 10);
+
+    return Number.isFinite(value) ? value : 0;
+}
+
+function restoreUserAnimationState(page) {
+    const targets = userAnimationTargets(page);
+    const stats = [...page.querySelectorAll('[data-users-stat]')];
+
+    page._usersAnimationTimeline?.kill();
+    page._usersAnimationTimeline = null;
+    page._usersCounterStates = null;
+    gsap.killTweensOf(targets);
+    gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+    gsap.set(stats, { clearProps: 'transition' });
+
+    page.querySelectorAll('[data-users-counter]').forEach((counter) => {
+        counter.textContent = String(userCounterValue(counter));
+    });
+
+    document.documentElement.classList.remove('users-animation-pending');
+}
+
+function initializeUserAnimations() {
+    const page = document.querySelector('[data-users-page]');
+
+    if (!page || page.dataset.animationsInitialized === 'true') {
+        return;
+    }
+
+    page.dataset.animationsInitialized = 'true';
+
+    if (!document.documentElement.classList.contains('users-animation-pending')) {
+        restoreUserAnimationState(page);
+
+        return;
+    }
+
+    const header = page.querySelector('[data-users-header]');
+    const stats = [...page.querySelectorAll('[data-users-stat]')];
+    const panel = page.querySelector('[data-users-panel]');
+    const counters = [...page.querySelectorAll('[data-users-counter]')];
+    const targets = userAnimationTargets(page);
+
+    if (!header || stats.length === 0 || !panel) {
+        restoreUserAnimationState(page);
+
+        return;
+    }
+
+    if (prefersReducedMotion()) {
+        restoreUserAnimationState(page);
+
+        return;
+    }
+
+    try {
+        const counterStates = counters.map((counter) => ({
+            element: counter,
+            state: { value: 0 },
+            target: userCounterValue(counter),
+        }));
+
+        page._usersCounterStates = counterStates;
+
+        gsap.set(header, { opacity: 0, y: 18 });
+        gsap.set(stats, { opacity: 0, y: 24, transition: 'none' });
+        gsap.set(panel, { opacity: 0, y: 18 });
+
+        counterStates.forEach(({ element }) => {
+            element.textContent = '0';
+        });
+
+        const timeline = gsap.timeline({
+            paused: true,
+            defaults: { ease: 'power3.out' },
+            onComplete: () => {
+                gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+                gsap.set(stats, { clearProps: 'transition' });
+                counterStates.forEach(({ element, target }) => {
+                    element.textContent = String(target);
+                });
+                page._usersCounterStates = null;
+                page._usersAnimationTimeline = null;
+            },
+        });
+
+        page._usersAnimationTimeline = timeline;
+        timeline.to(header, { duration: 0.65, opacity: 1, y: 0 }, 0)
+            .to(stats, { duration: 0.75, opacity: 1, y: 0, stagger: 0.08 }, 0.12)
+            .to(panel, { duration: 0.85, opacity: 1, y: 0, ease: 'power2.out' }, 0.24);
+
+        counterStates.forEach(({ element, state, target }, index) => {
+            timeline.to(state, {
+                duration: 1.35,
+                value: target,
+                ease: 'power2.out',
+                snap: { value: 1 },
+                onUpdate: () => {
+                    element.textContent = String(Math.round(state.value));
+                },
+            }, 0.12 + (index * 0.08));
+        });
+
+        document.documentElement.classList.remove('users-animation-pending');
+        timeline.play(0);
+    } catch {
+        restoreUserAnimationState(page);
+    }
+}
+
+function pagePath(url) {
+    try {
+        return new URL(url, window.location.href).pathname.replace(/\/+$/, '') || '/';
+    } catch {
+        return '';
+    }
+}
+
+function isManagementIndexPath(path) {
+    return ['/instruments', '/standards', '/activities'].includes(path);
+}
+
+function isInstrumentDetailPath(path) {
+    return /^\/instruments\/[^/]+(?:\/types\/[^/]+)?$/.test(path);
+}
+
+function isTestComponentsPath(path) {
+    return /^\/instruments\/[^/]+\/types\/[^/]+\/test-components$/.test(path);
+}
+
+function isInstrumentStandardsPath(path) {
+    return /^\/instruments\/[^/]+\/types\/[^/]+\/standards$/.test(path);
+}
+
+function isStartCalibrationPath(path) {
+    return /^\/instruments\/[^/]+\/types\/[^/]+\/calibrations\/start$/.test(path);
+}
+
+function isCalibrationDetailPath(path) {
+    return /^\/calibrations\/\d+$/.test(path);
+}
+
+let pendingRecordingNavigation = null;
+let recordingNavigationDialogOpen = false;
+let recordingNavigationBypass = false;
+let recordingBeforeUnloadAttached = false;
+let recordingClientEditRevision = 0;
+let recordingSaveRevision = null;
+
+function resetCalibrationRecordingClientTracking() {
+    recordingClientEditRevision = 0;
+    recordingSaveRevision = null;
+
+    const root = calibrationRecordingRoot();
+
+    if (root) {
+        delete root.dataset.calibrationRecordingClientDirty;
+    }
+
+    synchronizeCalibrationRecordingBeforeUnload();
+}
+
+function calibrationRecordingRoot() {
+    return document.querySelector('[data-calibration-recording-workspace="true"]');
+}
+
+function calibrationRecordingIsDirty(root = calibrationRecordingRoot()) {
+    return root !== null
+        && (root.dataset.calibrationRecordingDirty === 'true'
+            || root.dataset.calibrationRecordingProcessing === 'true'
+            || root.dataset.calibrationRecordingClientDirty === 'true');
+}
+
+function calibrationRecordingTargetUrl(url) {
+    try {
+        return new URL(url, window.location.href);
+    } catch {
+        return null;
+    }
+}
+
+function isLeavingCalibrationRecording(url) {
+    const target = calibrationRecordingTargetUrl(url);
+
+    if (!target || target.origin !== window.location.origin) {
+        return true;
+    }
+
+    return target.pathname !== window.location.pathname
+        || target.search !== window.location.search
+        || target.hash !== window.location.hash;
+}
+
+function clearRecordingNavigationBypass() {
+    recordingNavigationBypass = false;
+    pendingRecordingNavigation = null;
+}
+
+function handleCalibrationRecordingBeforeUnload(event) {
+    if (recordingNavigationBypass) {
+        return;
+    }
+
+    event.preventDefault();
+    event.returnValue = '';
+}
+
+function markCalibrationRecordingClientEdit() {
+    recordingClientEditRevision += 1;
+
+    const root = calibrationRecordingRoot();
+
+    if (root) {
+        root.dataset.calibrationRecordingClientDirty = 'true';
+    }
+
+    synchronizeCalibrationRecordingBeforeUnload();
+}
+
+function synchronizeCalibrationRecordingBeforeUnload() {
+    const shouldProtect = calibrationRecordingIsDirty();
+
+    if (shouldProtect && !recordingBeforeUnloadAttached) {
+        window.addEventListener('beforeunload', handleCalibrationRecordingBeforeUnload);
+        recordingBeforeUnloadAttached = true;
+
+        return;
+    }
+
+    if (!shouldProtect && recordingBeforeUnloadAttached) {
+        window.removeEventListener('beforeunload', handleCalibrationRecordingBeforeUnload);
+        recordingBeforeUnloadAttached = false;
+    }
+}
+
+function performRecordingNavigation(navigation) {
+    recordingNavigationBypass = true;
+
+    if (navigation?.form) {
+        navigation.form.submit();
+
+        return;
+    }
+
+    const target = calibrationRecordingTargetUrl(navigation?.url);
+
+    if (!target) {
+        clearRecordingNavigationBypass();
+
+        return;
+    }
+
+    if (navigation?.livewire && window.Livewire?.navigate) {
+        window.Livewire.navigate(target.toString());
+        window.setTimeout(clearRecordingNavigationBypass, 5000);
+
+        return;
+    }
+
+    window.location.assign(target.toString());
+}
+
+async function confirmRecordingNavigation(navigation) {
+    if (recordingNavigationDialogOpen || Swal.isVisible()) {
+        return;
+    }
+
+    recordingNavigationDialogOpen = true;
+    pendingRecordingNavigation = navigation;
+
+    try {
+        const result = await Swal.fire({
+            iconHtml: precisionWarningIcon(),
+            title: 'Unsaved Changes',
+            html: `<p class="instruments-desk-swal-precision-description">You have unsaved changes in this calibration session.</p>
+                <div class="instruments-desk-swal-precision-info-panel instruments-desk-swal-precision-unsaved-info-panel">
+                    <div class="instruments-desk-swal-precision-cancellation-panel-title">Your changes will be lost</div>
+                    ${precisionSuccessInfoRow(precisionFileXIcon(), 'Leaving this page without saving will discard your unsaved changes.')}
+                </div>`,
+            showCancelButton: true,
+            confirmButtonText: 'Continue Recording',
+            cancelButtonText: 'Leave Without Saving',
+            reverseButtons: true,
+            focusConfirm: true,
+            allowOutsideClick: false,
+            allowEscapeKey: true,
+            customClass: {
+                popup: 'instruments-desk-swal-precision instruments-desk-swal-precision-unsaved',
+                icon: 'instruments-desk-swal-precision-icon instruments-desk-swal-precision-unsaved-icon',
+                title: 'instruments-desk-swal-precision-title',
+                htmlContainer: 'instruments-desk-swal-precision-content',
+                actions: 'instruments-desk-swal-precision-actions',
+                confirmButton: 'instruments-desk-swal-precision-confirm',
+                cancelButton: 'instruments-desk-swal-precision-cancel',
+            },
+        });
+
+        if (result.isConfirmed || result.dismiss !== Swal.DismissReason.cancel) {
+            return;
+        }
+
+        const destination = pendingRecordingNavigation;
+
+        if (destination) {
+            performRecordingNavigation(destination);
+        }
+    } finally {
+        recordingNavigationDialogOpen = false;
+        pendingRecordingNavigation = null;
+    }
+}
+
+function registerCalibrationRecordingNavigationProtection() {
+    if (window.__instrumentsDeskRecordingNavigationProtectionRegistered) {
+        return;
+    }
+
+    window.__instrumentsDeskRecordingNavigationProtectionRegistered = true;
+
+    document.addEventListener('input', (event) => {
+        const root = calibrationRecordingRoot();
+
+        if (root && root.contains(event.target) && !event.target.readOnly && !event.target.disabled) {
+            markCalibrationRecordingClientEdit();
+        }
+    }, true);
+
+    document.addEventListener('change', (event) => {
+        const root = calibrationRecordingRoot();
+
+        if (root && root.contains(event.target) && !event.target.readOnly && !event.target.disabled) {
+            markCalibrationRecordingClientEdit();
+        }
+    }, true);
+
+    document.addEventListener('click', (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+        }
+
+        const root = calibrationRecordingRoot();
+        const saveButton = event.target.closest?.('[wire\\:click]');
+
+        if (root && saveButton && ['saveChanges', 'saveExternalChanges'].includes(saveButton.getAttribute('wire:click'))) {
+            recordingSaveRevision = recordingClientEditRevision;
+
+            return;
+        }
+
+        const link = event.target.closest?.('a[href]');
+
+        if (!root || !link || link.target === '_blank' || link.hasAttribute('download') || !isLeavingCalibrationRecording(link.href)) {
+            return;
+        }
+
+        if (!calibrationRecordingIsDirty(root) || recordingNavigationBypass) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        confirmRecordingNavigation({
+            url: link.href,
+            livewire: link.hasAttribute('wire:navigate'),
+        });
+    }, true);
+
+    document.addEventListener('submit', (event) => {
+        const root = calibrationRecordingRoot();
+        const form = event.target;
+        const action = form instanceof HTMLFormElement ? form.action : '';
+
+        if (!root || !(form instanceof HTMLFormElement) || !isLeavingCalibrationRecording(action)) {
+            return;
+        }
+
+        if (!calibrationRecordingIsDirty(root) || recordingNavigationBypass) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        confirmRecordingNavigation({ form });
+    }, true);
+
+    document.addEventListener('livewire:navigate', (event) => {
+        const root = calibrationRecordingRoot();
+        const url = event.detail?.url ?? event.target?.href;
+
+        if (!root || !url || !isLeavingCalibrationRecording(url) || recordingNavigationBypass) {
+            return;
+        }
+
+        if (!calibrationRecordingIsDirty(root)) {
+            return;
+        }
+
+        event.preventDefault();
+        confirmRecordingNavigation({ url: url.toString(), livewire: true });
+    });
+
+    document.addEventListener('livewire:updated', () => {
+        const root = calibrationRecordingRoot();
+
+        if (!root) {
+            synchronizeCalibrationRecordingBeforeUnload();
+
+            return;
+        }
+
+        if (root.dataset.calibrationRecordingDirty === 'false'
+            && root.dataset.calibrationRecordingProcessing === 'false') {
+            if (recordingSaveRevision === null || recordingSaveRevision === recordingClientEditRevision) {
+                delete root.dataset.calibrationRecordingClientDirty;
+            }
+
+            if (recordingSaveRevision !== null && recordingSaveRevision !== recordingClientEditRevision) {
+                recordingSaveRevision = null;
+            }
+        } else if (root.dataset.calibrationRecordingProcessing === 'false') {
+            recordingSaveRevision = null;
+        }
+
+        synchronizeCalibrationRecordingBeforeUnload();
+    });
+
+    document.addEventListener('livewire:navigated', () => {
+        clearRecordingNavigationBypass();
+        resetCalibrationRecordingClientTracking();
+    });
+
+    synchronizeCalibrationRecordingBeforeUnload();
+}
+
+function registerEntranceAnimationNavigation() {
+    if (window.__instrumentsDeskEntranceAnimationNavigationRegistered) {
+        return;
+    }
+
+    window.__instrumentsDeskEntranceAnimationNavigationRegistered = true;
+
+    document.addEventListener('click', (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+        }
+
+        const link = event.target.closest?.('[data-management-sidebar-link]');
+
+        if (link) {
+            rememberManagementSidebarIntent(link);
+        }
+    }, true);
+
+    document.addEventListener('livewire:navigate', (event) => {
+        const targetPath = pagePath(event.detail?.url ?? event.target?.href);
+
+        if (targetPath === '') {
+            return;
+        }
+
+        let navigationAnimationMode = 'none';
+        const currentRoot = document.documentElement;
+        const targetIsManagement = isManagementIndexPath(targetPath);
+        const targetIsInstrumentDetail = isInstrumentDetailPath(targetPath);
+        const targetIsTestComponents = isTestComponentsPath(targetPath);
+        const targetIsInstrumentStandards = isInstrumentStandardsPath(targetPath);
+        const targetIsStartCalibration = isStartCalibrationPath(targetPath);
+        const targetIsCalibrationDetail = isCalibrationDetailPath(targetPath);
+        const targetIsUsers = targetPath === '/users';
+        const targetIsProfile = targetPath === '/profile';
+        const managementSidebarNavigation = event.target?.closest?.('[data-management-sidebar-link]') !== null;
+        const currentIsManagement = isManagementIndexPath(pagePath(window.location.href))
+            || document.querySelector('[data-management-page]') !== null;
+        const currentIsUsers = document.querySelector('[data-users-page]') !== null;
+
+        currentRoot.classList.remove(
+            'management-entrance-pending',
+            'instrument-detail-animation-pending',
+            'test-components-animation-pending',
+            'instrument-standards-animation-pending',
+            'users-animation-pending',
+            'profile-animation-pending',
+            'calibration-detail-animation-pending',
+            'start-calibration-animation-pending',
+        );
+
+        if (targetIsManagement && (managementSidebarNavigation || !currentIsManagement)) {
+            navigationAnimationMode = 'management-entrance';
+            currentRoot.classList.add('management-entrance-pending');
+        }
+
+        if (managementSidebarNavigation) {
+            try {
+                sessionStorage.removeItem(managementSidebarIntentStorageKey);
+            } catch {
+                // Session storage may be unavailable in privacy-restricted contexts.
+            }
+        }
+
+        if (targetIsUsers && !currentIsUsers) {
+            navigationAnimationMode = 'users-entrance';
+            currentRoot.classList.add('users-animation-pending');
+        }
+
+        if (targetIsProfile) {
+            navigationAnimationMode = 'profile-entrance';
+            currentRoot.classList.add('profile-animation-pending');
+        }
+
+        if (targetIsCalibrationDetail) {
+            navigationAnimationMode = 'calibration-detail-entrance';
+            currentRoot.classList.add('calibration-detail-animation-pending');
+        }
+
+        if (targetIsInstrumentDetail) {
+            navigationAnimationMode = 'instrument-detail-entrance';
+            currentRoot.classList.add('instrument-detail-animation-pending');
+        }
+
+        if (targetIsTestComponents) {
+            navigationAnimationMode = 'test-components-entrance';
+            currentRoot.classList.add('test-components-animation-pending');
+        }
+
+        if (targetIsInstrumentStandards) {
+            navigationAnimationMode = 'instrument-standards-entrance';
+            currentRoot.classList.add('instrument-standards-animation-pending');
+        }
+
+        if (targetIsStartCalibration) {
+            navigationAnimationMode = 'start-calibration-entrance';
+            currentRoot.classList.add('start-calibration-animation-pending');
+        }
+
+        window.__instrumentsDeskNavigationAnimationMode = navigationAnimationMode;
+    });
+}
+
+function synchronizeEntranceAnimationPendingState() {
+    const mode = window.__instrumentsDeskNavigationAnimationMode;
+
+    if (!mode) {
+        return;
+    }
+
+    const root = document.documentElement;
+
+    root.classList.remove(
+        'management-entrance-pending',
+        'instrument-detail-animation-pending',
+        'test-components-animation-pending',
+        'instrument-standards-animation-pending',
+        'users-animation-pending',
+        'profile-animation-pending',
+        'calibration-detail-animation-pending',
+        'start-calibration-animation-pending',
+    );
+
+    if (mode === 'management-entrance') {
+        root.classList.add('management-entrance-pending');
+    } else if (mode === 'users-entrance') {
+        root.classList.add('users-animation-pending');
+    } else if (mode === 'profile-entrance') {
+        root.classList.add('profile-animation-pending');
+    } else if (mode === 'calibration-detail-entrance') {
+        root.classList.add('calibration-detail-animation-pending');
+    } else if (mode === 'instrument-detail-entrance') {
+        root.classList.add('instrument-detail-animation-pending');
+    } else if (mode === 'test-components-entrance') {
+        root.classList.add('test-components-animation-pending');
+    } else if (mode === 'instrument-standards-entrance') {
+        root.classList.add('instrument-standards-animation-pending');
+    } else if (mode === 'start-calibration-entrance') {
+        root.classList.add('start-calibration-animation-pending');
+    }
+}
+
+function cleanupManagementAnimationsBeforeNavigation() {
+    const managementPage = document.querySelector('[data-management-page]');
+    const userPage = document.querySelector('[data-users-page]');
+
+    if (managementPage) {
+        const targets = managementAnimationTargets(managementPage);
+
+        managementPage._managementAnimationTimeline?.kill();
+        managementPage._managementAnimationTimeline = null;
+        managementPage._managementCounterStates = null;
+        gsap.killTweensOf(targets);
+        gsap.set(targets, { clearProps: 'opacity,transform,visibility,transition' });
+    }
+
+    if (userPage) {
+        const targets = userAnimationTargets(userPage);
+
+        userPage._usersAnimationTimeline?.kill();
+        userPage._usersAnimationTimeline = null;
+        userPage._usersCounterStates = null;
+        gsap.killTweensOf(targets);
+        gsap.set(targets, { clearProps: 'opacity,transform,visibility,transition' });
+    }
+}
+
+function instrumentDetailAnimationTargets(page) {
+    return [
+        page.querySelector('[data-instrument-detail-back]'),
+        page.querySelector('[data-instrument-detail-header]'),
+        ...page.querySelectorAll('[data-instrument-detail-panel]'),
+    ].filter(Boolean);
+}
+
+function restoreInstrumentDetailAnimationState(page) {
+    const targets = instrumentDetailAnimationTargets(page);
+
+    page._instrumentDetailAnimationTimeline?.kill();
+    page._instrumentDetailAnimationTimeline = null;
+    gsap.killTweensOf(targets);
+    gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+    document.documentElement.classList.remove('instrument-detail-animation-pending');
+}
+
+function initializeInstrumentDetailAnimations() {
+    const page = document.querySelector('[data-instrument-detail-page]');
+
+    if (!page || page.dataset.animationsInitialized === 'true') {
+        return;
+    }
+
+    page.dataset.animationsInitialized = 'true';
+
+    if (!document.documentElement.classList.contains('instrument-detail-animation-pending')) {
+        restoreInstrumentDetailAnimationState(page);
+
+        return;
+    }
+
+    const targets = instrumentDetailAnimationTargets(page);
+
+    if (targets.length === 0 || prefersReducedMotion()) {
+        restoreInstrumentDetailAnimationState(page);
+
+        return;
+    }
+
+    try {
+        gsap.set(targets, { opacity: 0, y: 18 });
+
+        const timeline = gsap.timeline({
+            paused: true,
+            defaults: { ease: 'power3.out' },
+            onComplete: () => {
+                gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+                page._instrumentDetailAnimationTimeline = null;
+            },
+        });
+
+        page._instrumentDetailAnimationTimeline = timeline;
+        document.documentElement.classList.remove('instrument-detail-animation-pending');
+        timeline.to(targets, { duration: 0.65, opacity: 1, y: 0, stagger: 0.08 }, 0).play(0);
+    } catch {
+        restoreInstrumentDetailAnimationState(page);
+    }
+}
+
+function cleanupInstrumentDetailAnimationsBeforeNavigation() {
+    const page = document.querySelector('[data-instrument-detail-page]');
+
+    if (!page) {
+        return;
+    }
+
+    restoreInstrumentDetailAnimationState(page);
+}
+
+function startCalibrationAnimationTargets(page) {
+    return [
+        page.querySelector('[data-start-calibration-back]'),
+        page.querySelector('[data-start-calibration-hero]'),
+        ...page.querySelectorAll('[data-start-calibration-panel]'),
+    ].filter(Boolean);
+}
+
+function restoreStartCalibrationAnimationState(page) {
+    const targets = startCalibrationAnimationTargets(page);
+
+    page._startCalibrationAnimationTimeline?.kill();
+    page._startCalibrationAnimationTimeline = null;
+    gsap.killTweensOf(targets);
+    gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+    document.documentElement.classList.remove('start-calibration-animation-pending');
+}
+
+function initializeStartCalibrationAnimations() {
+    const page = document.querySelector('[data-start-calibration-page]');
+
+    if (!page || page.dataset.animationsInitialized === 'true') {
+        return;
+    }
+
+    page.dataset.animationsInitialized = 'true';
+
+    if (!document.documentElement.classList.contains('start-calibration-animation-pending')) {
+        restoreStartCalibrationAnimationState(page);
+
+        return;
+    }
+
+    const targets = startCalibrationAnimationTargets(page);
+
+    if (targets.length === 0 || prefersReducedMotion()) {
+        restoreStartCalibrationAnimationState(page);
+
+        return;
+    }
+
+    try {
+        gsap.set(targets, { opacity: 0, y: 18 });
+
+        const timeline = gsap.timeline({
+            paused: true,
+            defaults: { ease: 'power3.out' },
+            onComplete: () => {
+                gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+                page._startCalibrationAnimationTimeline = null;
+            },
+        });
+
+        page._startCalibrationAnimationTimeline = timeline;
+        document.documentElement.classList.remove('start-calibration-animation-pending');
+        timeline.to(targets, { duration: 0.65, opacity: 1, y: 0, stagger: 0.08 }, 0).play(0);
+    } catch {
+        restoreStartCalibrationAnimationState(page);
+    }
+}
+
+function cleanupStartCalibrationAnimationsBeforeNavigation() {
+    const page = document.querySelector('[data-start-calibration-page]');
+
+    if (!page) {
+        return;
+    }
+
+    restoreStartCalibrationAnimationState(page);
+}
+
+function testComponentsAnimationTargets(page) {
+    return [
+        page.querySelector('[data-test-components-header]'),
+        ...page.querySelectorAll('[data-test-components-panel]'),
+    ].filter(Boolean);
+}
+
+function restoreTestComponentsAnimationState(page) {
+    const targets = testComponentsAnimationTargets(page);
+
+    page._testComponentsAnimationTimeline?.kill();
+    page._testComponentsAnimationTimeline = null;
+    gsap.killTweensOf(targets);
+    gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+    document.documentElement.classList.remove('test-components-animation-pending');
+}
+
+function initializeTestComponentsAnimations() {
+    const page = document.querySelector('[data-test-components-page]');
+
+    if (!page || page.dataset.animationsInitialized === 'true') {
+        return;
+    }
+
+    page.dataset.animationsInitialized = 'true';
+
+    if (!document.documentElement.classList.contains('test-components-animation-pending')) {
+        restoreTestComponentsAnimationState(page);
+
+        return;
+    }
+
+    const targets = testComponentsAnimationTargets(page);
+
+    if (targets.length === 0 || prefersReducedMotion()) {
+        restoreTestComponentsAnimationState(page);
+
+        return;
+    }
+
+    try {
+        gsap.set(targets, { opacity: 0, y: 18 });
+
+        const timeline = gsap.timeline({
+            paused: true,
+            defaults: { ease: 'power3.out' },
+            onComplete: () => {
+                gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+                page._testComponentsAnimationTimeline = null;
+            },
+        });
+
+        page._testComponentsAnimationTimeline = timeline;
+        document.documentElement.classList.remove('test-components-animation-pending');
+        timeline.to(targets, { duration: 0.65, opacity: 1, y: 0, stagger: 0.08 }, 0).play(0);
+    } catch {
+        restoreTestComponentsAnimationState(page);
+    }
+}
+
+function cleanupTestComponentsAnimationsBeforeNavigation() {
+    const page = document.querySelector('[data-test-components-page]');
+
+    if (!page) {
+        return;
+    }
+
+    restoreTestComponentsAnimationState(page);
+}
+
+function instrumentStandardsAnimationTargets(page) {
+    return [
+        page.querySelector('[data-instrument-standards-header]'),
+        ...page.querySelectorAll('[data-instrument-standards-panel]'),
+    ].filter(Boolean);
+}
+
+function restoreInstrumentStandardsAnimationState(page) {
+    const targets = instrumentStandardsAnimationTargets(page);
+
+    page._instrumentStandardsAnimationTimeline?.kill();
+    page._instrumentStandardsAnimationTimeline = null;
+    gsap.killTweensOf(targets);
+    gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+    document.documentElement.classList.remove('instrument-standards-animation-pending');
+}
+
+function initializeInstrumentStandardsAnimations() {
+    const page = document.querySelector('[data-instrument-standards-page]');
+
+    if (!page || page.dataset.animationsInitialized === 'true') {
+        return;
+    }
+
+    page.dataset.animationsInitialized = 'true';
+
+    if (!document.documentElement.classList.contains('instrument-standards-animation-pending')) {
+        restoreInstrumentStandardsAnimationState(page);
+
+        return;
+    }
+
+    const targets = instrumentStandardsAnimationTargets(page);
+
+    if (targets.length === 0 || prefersReducedMotion()) {
+        restoreInstrumentStandardsAnimationState(page);
+
+        return;
+    }
+
+    try {
+        gsap.set(targets, { opacity: 0, y: 18 });
+
+        const timeline = gsap.timeline({
+            paused: true,
+            defaults: { ease: 'power3.out' },
+            onComplete: () => {
+                gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+                page._instrumentStandardsAnimationTimeline = null;
+            },
+        });
+
+        page._instrumentStandardsAnimationTimeline = timeline;
+        document.documentElement.classList.remove('instrument-standards-animation-pending');
+        timeline.to(targets, { duration: 0.65, opacity: 1, y: 0, stagger: 0.08 }, 0).play(0);
+    } catch {
+        restoreInstrumentStandardsAnimationState(page);
+    }
+}
+
+function cleanupInstrumentStandardsAnimationsBeforeNavigation() {
+    const page = document.querySelector('[data-instrument-standards-page]');
+
+    if (!page) {
+        return;
+    }
+
+    restoreInstrumentStandardsAnimationState(page);
+}
+
+function profileAnimationTargets(page) {
+    return [
+        page.querySelector('[data-profile-back]'),
+        page.querySelector('[data-profile-header]'),
+        page.querySelector('[data-profile-panel]'),
+    ].filter(Boolean);
+}
+
+function restoreProfileAnimationState(page) {
+    const targets = profileAnimationTargets(page);
+
+    page._profileAnimationTimeline?.kill();
+    page._profileAnimationTimeline = null;
+    gsap.killTweensOf(targets);
+    gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+    document.documentElement.classList.remove('profile-animation-pending');
+}
+
+function initializeProfileAnimations() {
+    const page = document.querySelector('[data-profile-page]');
+
+    if (!page || page.dataset.animationsInitialized === 'true') {
+        return;
+    }
+
+    page.dataset.animationsInitialized = 'true';
+
+    if (!document.documentElement.classList.contains('profile-animation-pending')) {
+        restoreProfileAnimationState(page);
+
+        return;
+    }
+
+    const targets = profileAnimationTargets(page);
+
+    if (targets.length === 0 || prefersReducedMotion()) {
+        restoreProfileAnimationState(page);
+
+        return;
+    }
+
+    try {
+        gsap.set(targets, { opacity: 0, y: 18 });
+
+        const timeline = gsap.timeline({
+            paused: true,
+            defaults: { ease: 'power3.out' },
+            onComplete: () => {
+                gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+                page._profileAnimationTimeline = null;
+            },
+        });
+
+        page._profileAnimationTimeline = timeline;
+        document.documentElement.classList.remove('profile-animation-pending');
+        timeline.to(targets, { duration: 0.65, opacity: 1, y: 0, stagger: 0.08 }, 0).play(0);
+    } catch {
+        restoreProfileAnimationState(page);
+    }
+}
+
+function cleanupProfileAnimationsBeforeNavigation() {
+    const page = document.querySelector('[data-profile-page]');
+
+    if (!page) {
+        return;
+    }
+
+    restoreProfileAnimationState(page);
+}
+
+function calibrationDetailAnimationTargets(page) {
+    return [
+        page.querySelector('[data-calibration-detail-back]'),
+        page.querySelector('[data-calibration-detail-header]'),
+        page.querySelector('[data-calibration-detail-panel]'),
+        page.querySelector('[data-calibration-detail-tabs]'),
+        page.querySelector('[data-calibration-detail-content]'),
+    ].filter(Boolean);
+}
+
+function restoreCalibrationDetailAnimationState(page) {
+    const targets = calibrationDetailAnimationTargets(page);
+
+    page._calibrationDetailAnimationTimeline?.kill();
+    page._calibrationDetailAnimationTimeline = null;
+    gsap.killTweensOf(targets);
+    gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+    document.documentElement.classList.remove('calibration-detail-animation-pending');
+}
+
+function initializeCalibrationDetailAnimations() {
+    const page = document.querySelector('[data-calibration-detail-page]');
+
+    if (!page || page.dataset.animationsInitialized === 'true') {
+        return;
+    }
+
+    page.dataset.animationsInitialized = 'true';
+
+    if (!document.documentElement.classList.contains('calibration-detail-animation-pending')) {
+        restoreCalibrationDetailAnimationState(page);
+
+        return;
+    }
+
+    const targets = calibrationDetailAnimationTargets(page);
+
+    if (targets.length === 0 || prefersReducedMotion()) {
+        restoreCalibrationDetailAnimationState(page);
+
+        return;
+    }
+
+    try {
+        gsap.set(targets, { opacity: 0, y: 18 });
+
+        const timeline = gsap.timeline({
+            paused: true,
+            defaults: { ease: 'power3.out' },
+            onComplete: () => {
+                gsap.set(targets, { clearProps: 'opacity,transform,visibility' });
+                page._calibrationDetailAnimationTimeline = null;
+            },
+        });
+
+        page._calibrationDetailAnimationTimeline = timeline;
+        document.documentElement.classList.remove('calibration-detail-animation-pending');
+        timeline.to(targets, { duration: 0.65, opacity: 1, y: 0, stagger: 0.08 }, 0).play(0);
+    } catch {
+        restoreCalibrationDetailAnimationState(page);
+    }
+}
+
+function cleanupCalibrationDetailAnimationsBeforeNavigation() {
+    const page = document.querySelector('[data-calibration-detail-page]');
+
+    if (!page) {
+        return;
+    }
+
+    restoreCalibrationDetailAnimationState(page);
 }
 
 function calibrationAnimationTargets(page) {
@@ -4048,30 +6131,60 @@ window.instrumentsDeskNotifications = {
 document.addEventListener('livewire:init', registerLivewireNotifications);
 document.addEventListener('DOMContentLoaded', registerMobileNavigation);
 document.addEventListener('DOMContentLoaded', registerSidebarCollapse);
+document.addEventListener('DOMContentLoaded', registerEntranceAnimationNavigation);
+document.addEventListener('DOMContentLoaded', registerCalibrationRecordingNavigationProtection);
+document.addEventListener('DOMContentLoaded', initializeStartCalibrationAnimations);
 document.addEventListener('DOMContentLoaded', synchronizeContextualBreadcrumb);
 document.addEventListener('DOMContentLoaded', registerCertificateRefreshConfirmation);
 document.addEventListener('DOMContentLoaded', registerUserStatusConfirmation);
 document.addEventListener('DOMContentLoaded', initializeLoginAnimations);
 document.addEventListener('DOMContentLoaded', initializeShellAnimations);
 document.addEventListener('DOMContentLoaded', synchronizeTopLevelPageScrollPosition);
+document.addEventListener('DOMContentLoaded', synchronizeCalibrationCompletionScrollPosition);
 document.addEventListener('DOMContentLoaded', initializeDashboardAnimations);
 document.addEventListener('DOMContentLoaded', registerDashboardPaginationGestures);
-document.addEventListener('DOMContentLoaded', initializeInstrumentsAnimations);
+document.addEventListener('DOMContentLoaded', initializeManagementAnimations);
+document.addEventListener('DOMContentLoaded', initializeUserAnimations);
+document.addEventListener('DOMContentLoaded', initializeProfileAnimations);
+document.addEventListener('DOMContentLoaded', initializeCalibrationDetailAnimations);
 document.addEventListener('DOMContentLoaded', initializeCalibrationsAnimations);
+document.addEventListener('DOMContentLoaded', initializeInstrumentDetailAnimations);
+document.addEventListener('DOMContentLoaded', initializeTestComponentsAnimations);
+document.addEventListener('DOMContentLoaded', initializeInstrumentStandardsAnimations);
 document.addEventListener('livewire:navigated', registerMobileNavigation);
+document.addEventListener('livewire:navigated', registerCalibrationRecordingNavigationProtection);
 document.addEventListener('livewire:navigated', registerSidebarCollapse);
 document.addEventListener('livewire:navigated', synchronizeContextualBreadcrumb);
 document.addEventListener('livewire:updated', synchronizeContextualBreadcrumb);
+document.addEventListener('livewire:updated', restoreCompletionScrollPosition);
+document.addEventListener('livewire:updated', restoreStartCalibrationScrollPosition);
+document.addEventListener('livewire:updated', restoreCancellationScrollPosition);
 document.addEventListener('livewire:navigated', registerCertificateRefreshConfirmation);
 document.addEventListener('livewire:navigated', registerUserStatusConfirmation);
 document.addEventListener('livewire:navigated', initializeLoginAnimations);
 document.addEventListener('livewire:navigated', initializeShellAnimations);
 document.addEventListener('livewire:navigated', synchronizeTopLevelPageScrollPosition);
+document.addEventListener('livewire:navigated', synchronizeCalibrationCompletionScrollPosition);
 document.addEventListener('livewire:navigated', initializeDashboardAnimations);
 document.addEventListener('livewire:navigated', registerDashboardPaginationGestures);
 document.addEventListener('livewire:updated', registerDashboardPaginationGestures);
-document.addEventListener('livewire:navigated', initializeInstrumentsAnimations);
+document.addEventListener('livewire:navigated', synchronizeEntranceAnimationPendingState);
+document.addEventListener('livewire:navigated', initializeManagementAnimations);
+document.addEventListener('livewire:navigated', initializeUserAnimations);
+document.addEventListener('livewire:navigated', initializeProfileAnimations);
+document.addEventListener('livewire:navigated', initializeCalibrationDetailAnimations);
 document.addEventListener('livewire:navigated', initializeCalibrationsAnimations);
+document.addEventListener('livewire:navigated', initializeInstrumentDetailAnimations);
+document.addEventListener('livewire:navigated', initializeStartCalibrationAnimations);
+document.addEventListener('livewire:navigated', initializeTestComponentsAnimations);
+document.addEventListener('livewire:navigated', initializeInstrumentStandardsAnimations);
+document.addEventListener('livewire:navigating', cleanupManagementAnimationsBeforeNavigation);
+document.addEventListener('livewire:navigating', cleanupInstrumentDetailAnimationsBeforeNavigation);
+document.addEventListener('livewire:navigating', cleanupStartCalibrationAnimationsBeforeNavigation);
+document.addEventListener('livewire:navigating', cleanupTestComponentsAnimationsBeforeNavigation);
+document.addEventListener('livewire:navigating', cleanupInstrumentStandardsAnimationsBeforeNavigation);
+document.addEventListener('livewire:navigating', cleanupProfileAnimationsBeforeNavigation);
+document.addEventListener('livewire:navigating', cleanupCalibrationDetailAnimationsBeforeNavigation);
 document.addEventListener('livewire:navigating', cleanupDashboardBeforeNavigation);
 document.addEventListener('DOMContentLoaded', registerExternalPdfUpload);
 document.addEventListener('livewire:navigated', registerExternalPdfUpload);

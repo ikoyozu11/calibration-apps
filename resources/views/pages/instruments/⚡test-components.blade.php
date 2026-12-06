@@ -100,10 +100,12 @@ new class extends Component
 ?>
 
 <div
+    data-test-components-page
     class="px-4 py-8 sm:px-6 lg:px-10"
     x-data="{
         addingTestTable: $wire.entangle('addingTestTable'),
         archivedTablesOpen: false,
+        addingTestRow: $wire.entangle('addingTestRow'),
         editingProfileId: $wire.entangle('editingProfileId'),
         managingColumnsProfileId: $wire.entangle('managingColumnsProfileId'),
         editingRowProfileId: $wire.entangle('editingRowProfileId'),
@@ -111,25 +113,39 @@ new class extends Component
     }"
 >
     @php($profile = $this->selectedProfile())
-    <div class="mx-auto flex max-w-6xl flex-col gap-8">
-        <header>
-            <a href="{{ route('instruments.types.show', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-secondary w-fit gap-2 shadow-[0_10px_18px_-14px_rgb(22_49_114/0.9)]">
+    <div class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
+        <div>
+            <a href="{{ route('instruments.types.show', ['instrument' => $this->instrumentId, 'instrumentType' => $this->instrumentTypeId]) }}" class="ui-button-outline w-fit gap-2">
                 <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M15 6 9 12l6 6" />
                 </svg>
                 Back to instrument detail
             </a>
-            <h1 class="mt-4 text-2xl font-semibold tracking-tight text-navy">Manage Test Components</h1>
-            <p class="mt-1 text-sm text-muted">{{ $this->currentInstrument()->instrument_name }} · {{ $this->currentInstrumentType()->type_name }}</p>
+        </div>
+
+        <header data-test-components-header class="overflow-hidden rounded-2xl bg-gradient-to-br from-[#14263F] via-[#1D4E73] to-[#365F83] px-5 py-6 text-white shadow-[0_18px_36px_-24px_rgb(20_38_63/0.85)] sm:px-8 sm:py-7">
+            <p class="text-xs font-semibold uppercase tracking-[0.2em] text-blue-100/75">Test Components</p>
+            <h1 class="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Manage Test Components</h1>
+            <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-blue-100/85">
+                @if (filled($this->currentInstrument()->instrument_name))
+                    <span class="min-w-0 break-words">{{ $this->currentInstrument()->instrument_name }}</span>
+                @endif
+                @if (filled($this->currentInstrument()->instrument_name) && filled($this->currentInstrumentType()->type_name))
+                    <span class="text-blue-200/70" aria-hidden="true">·</span>
+                @endif
+                @if (filled($this->currentInstrumentType()->type_name))
+                    <span class="min-w-0 break-words">{{ $this->currentInstrumentType()->type_name }}</span>
+                @endif
+            </div>
         </header>
 
-        <section class="overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-[0_16px_32px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="test-tables-heading">
-            <div class="grid lg:min-h-72 lg:grid-cols-4">
-            <aside class="border-b border-white/70 lg:col-span-1 lg:border-b-0 lg:border-r" aria-label="Test tables">
+        <div class="grid items-start gap-6 xl:grid-cols-[minmax(260px,300px)_minmax(0,1fr)]">
+            <section data-test-components-panel class="ui-card min-w-0 overflow-hidden" aria-labelledby="test-tables-heading">
+            <aside aria-label="Test tables">
                 <div class="flex flex-col gap-3 px-5 py-4">
                     <h2 id="test-tables-heading" class="text-base font-semibold tracking-tight text-navy">Test Tables</h2>
                     @can('masterdata.manage')
-                    <button type="button" x-on:click="addingTestTable = true; editingProfileId = null" wire:click="startAddingTestTable" class="btn-add w-full">
+                    <button type="button" x-on:click="addingTestTable = true; editingProfileId = null" wire:click="startAddingTestTable" class="ui-button-export w-full gap-2">
                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                             <path stroke-linecap="round" d="M12 5v14M5 12h14" />
                         </svg>
@@ -149,18 +165,39 @@ new class extends Component
                                     type="button"
                                     wire:click="selectProfile({{ $sidebarProfile->test_profile_id }})"
                                     @class([
-                                        'flex w-full flex-col rounded-xl px-3 py-3 text-left transition',
-                                        'bg-white text-navy shadow-sm' => (int) $selectedProfileId === (int) $sidebarProfile->test_profile_id,
-                                        'text-navy/80 hover:bg-white/70' => (int) $selectedProfileId !== (int) $sidebarProfile->test_profile_id,
+                                        'relative flex w-full flex-col rounded-lg border px-3 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                                        'pl-4' => (int) $selectedProfileId === (int) $sidebarProfile->test_profile_id,
+                                        'border-brand/25 bg-[#edf4fa] text-navy' => (int) $selectedProfileId === (int) $sidebarProfile->test_profile_id,
+                                        'border-transparent text-navy/80 hover:bg-[#f3f7fb]' => (int) $selectedProfileId !== (int) $sidebarProfile->test_profile_id,
                                     ])
                                 >
+                                    <span @class([
+                                        'absolute inset-y-2 left-0.5 w-0.5 rounded-full bg-brand',
+                                        'hidden' => (int) $selectedProfileId !== (int) $sidebarProfile->test_profile_id,
+                                    ]) aria-hidden="true"></span>
+                                    @php($sidebarVersionCaption = $this->testTableVersionCaption($sidebarProfile))
+                                    @php($sidebarVersionParts = $sidebarVersionCaption !== null ? preg_split('/\s+\x{00B7}\s+/u', $sidebarVersionCaption, 2) : null)
+                                    @php($sidebarVersionStatus = $sidebarVersionParts[0] ?? null)
                                     <span class="text-sm font-semibold">{{ $this->testTableProfileName($sidebarProfile) }}</span>
                                     <span class="mt-1 text-xs text-muted">
                                         {{ $sidebarProfile->testColumns->count() }} columns · {{ $sidebarProfile->testPoints->count() }} rows
                                     </span>
-                                    @if ($this->testTableVersionCaption($sidebarProfile) !== null)
-                                        <span class="mt-1 text-xs text-muted">{{ $this->testTableVersionCaption($sidebarProfile) }}</span>
-                                @endif
+                                    @if ($sidebarVersionParts !== null)
+                                        <span class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                            <span @class([
+                                                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-semibold',
+                                                'bg-amber-50 text-due-soon' => $sidebarVersionStatus === 'Draft',
+                                                'bg-emerald-50 text-on-track' => $sidebarVersionStatus === 'Active',
+                                                'bg-slate-100 text-not-calibrated' => in_array($sidebarVersionStatus, ['Retired', 'Archived'], true),
+                                            ])>
+                                                <span class="size-1.5 rounded-full bg-current" aria-hidden="true"></span>
+                                                {{ $sidebarVersionStatus }}
+                                            </span>
+                                            @if (isset($sidebarVersionParts[1]))
+                                                <span class="text-muted">{{ $sidebarVersionParts[1] }}</span>
+                                            @endif
+                                        </span>
+                                    @endif
                                     @if (filled($this->testTableDisplayTitle($sidebarProfile)))
                                         <span class="mt-1 text-xs text-muted">{{ $this->testTableDisplayTitle($sidebarProfile) }}</span>
                                 @endif
@@ -207,16 +244,28 @@ new class extends Component
                                             type="button"
                                             wire:click="selectProfile({{ $sidebarProfile->test_profile_id }})"
                                             @class([
-                                                'flex w-full flex-col rounded-xl px-3 py-3 text-left transition',
-                                                'bg-white text-navy shadow-sm' => (int) $selectedProfileId === (int) $sidebarProfile->test_profile_id,
-                                                'text-navy/80 hover:bg-white/70' => (int) $selectedProfileId !== (int) $sidebarProfile->test_profile_id,
+                                                'relative flex w-full flex-col rounded-lg border px-3 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                                                'pl-4' => (int) $selectedProfileId === (int) $sidebarProfile->test_profile_id,
+                                                'border-brand/25 bg-[#edf4fa] text-navy' => (int) $selectedProfileId === (int) $sidebarProfile->test_profile_id,
+                                                'border-transparent text-navy/80 hover:bg-[#f3f7fb]' => (int) $selectedProfileId !== (int) $sidebarProfile->test_profile_id,
                                             ])
                                         >
+                                            <span @class([
+                                                'absolute inset-y-2 left-0.5 w-0.5 rounded-full bg-brand',
+                                                'hidden' => (int) $selectedProfileId !== (int) $sidebarProfile->test_profile_id,
+                                            ]) aria-hidden="true"></span>
+                                            @php($archivedVersionCaption = $this->testTableVersionCaption($sidebarProfile))
+                                            @php($archivedVersionParts = $archivedVersionCaption !== null ? preg_split('/\s+\x{00B7}\s+/u', $archivedVersionCaption, 2) : null)
                                             <span class="text-sm font-semibold">{{ $this->testTableProfileName($sidebarProfile) }}</span>
-                                            <span class="mt-1 text-xs text-muted">Archived</span>
-                                            @if ($this->testTableVersionCaption($sidebarProfile) !== null)
-                                                <span class="mt-1 text-xs text-muted">{{ $this->testTableVersionCaption($sidebarProfile) }}</span>
-                                            @endif
+                                            <span class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                                <span class="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-not-calibrated">
+                                                    <span class="size-1.5 rounded-full bg-current" aria-hidden="true"></span>
+                                                    Archived
+                                                </span>
+                                                @if (isset($archivedVersionParts[1]))
+                                                    <span class="text-muted">{{ $archivedVersionParts[1] }}</span>
+                                                @endif
+                                            </span>
                                         </button>
                                     </li>
                                 @endforeach
@@ -225,21 +274,38 @@ new class extends Component
                     @endif
                 @endif
             </aside>
+            </section>
 
-            <section class="min-w-0 lg:col-span-3" aria-label="Test table editor">
+            <section data-test-components-panel class="ui-card min-w-0 overflow-hidden" aria-label="Test table editor">
                 @if ($profile === null)
                     <div class="px-5 py-8 text-sm text-navy/70">
                         Select a test table from the list, or add a new one.
                     </div>
                 @else
-                    <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div class="flex flex-col gap-4 border-b border-line/80 px-5 py-5 sm:flex-row sm:items-start sm:justify-between">
                         <div>
                             <h3 class="text-base font-semibold tracking-tight text-navy">{{ $this->testTableProfileName($profile) }}</h3>
                             @if (filled($this->testTableDisplayTitle($profile)))
                                 <p class="mt-1 text-sm text-muted">{{ $this->testTableDisplayTitle($profile) }}</p>
                             @endif
-                            @if ($this->testTableVersionCaption($profile) !== null)
-                                <p class="mt-1 text-sm text-muted">{{ $this->testTableVersionCaption($profile) }}</p>
+                            @php($editorVersionCaption = $this->testTableVersionCaption($profile))
+                            @php($editorVersionParts = $editorVersionCaption !== null ? preg_split('/\s+\x{00B7}\s+/u', $editorVersionCaption, 2) : null)
+                            @php($editorVersionStatus = $profile->isArchived() ? 'Archived' : ($editorVersionParts[0] ?? null))
+                            @if ($editorVersionParts !== null)
+                                <p class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                    <span @class([
+                                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold',
+                                        'bg-amber-50 text-due-soon' => $editorVersionStatus === 'Draft',
+                                        'bg-emerald-50 text-on-track' => $editorVersionStatus === 'Active',
+                                        'bg-slate-100 text-not-calibrated' => in_array($editorVersionStatus, ['Retired', 'Archived'], true),
+                                    ])>
+                                        <span class="size-1.5 rounded-full bg-current" aria-hidden="true"></span>
+                                        {{ $editorVersionStatus }}
+                                    </span>
+                                    @if (isset($editorVersionParts[1]))
+                                        <span class="text-muted">{{ $editorVersionParts[1] }}</span>
+                                    @endif
+                                </p>
                             @endif
                             @if ($profile->isArchived())
                                 <p class="mt-1 text-sm text-muted">This test table is archived and read-only.</p>
@@ -260,7 +326,7 @@ new class extends Component
                                             data-profile-name="{{ $this->testTableProfileName($profile) }}"
                                             data-version="{{ $this->testTableVersionCaption($profile) ?? 'Draft' }}"
                                             x-on:click="window.instrumentsDeskNotifications.testTablePublishConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), profileName: $el.dataset.profileName, version: $el.dataset.version })"
-                                            class="btn-select"
+                                            class="ui-button-export gap-2"
                                         >
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="m22 2-7 20-4-9-9-4Z" />
@@ -277,7 +343,7 @@ new class extends Component
                                             data-profile-name="{{ $this->testTableProfileName($profile) }}"
                                             data-version="{{ $this->testTableVersionCaption($profile) ?? 'Active' }}"
                                             x-on:click="window.instrumentsDeskNotifications.testTableForkConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), profileName: $el.dataset.profileName, version: $el.dataset.version })"
-                                            class="btn-select"
+                                            class="ui-button-export gap-2"
                                         >
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="m13 7 5 5-5 5M6 12h12" />
@@ -286,7 +352,7 @@ new class extends Component
                                         </button>
                                     @endif
                                     @if ($this->canRenameTestTable($profile))
-                                    <button type="button" x-on:click="editingProfileId = {{ $profile->test_profile_id }}; addingTestTable = false" wire:click="startEditingTestTable({{ $profile->test_profile_id }})" class="btn-edit">
+                                    <button type="button" x-on:click="editingProfileId = {{ $profile->test_profile_id }}; addingTestTable = false" wire:click="startEditingTestTable({{ $profile->test_profile_id }})" class="ui-button-outline gap-2">
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="m4 16 10.5-10.5a2.12 2.12 0 0 1 3 3L7 19H4v-3Z" />
                                                 <path stroke-linecap="round" d="m13 7 4 4" />
@@ -295,7 +361,7 @@ new class extends Component
                                         </button>
                                     @endif
                                     @if ($this->canEditTestTable($profile))
-                                    <button type="button" x-on:click="managingColumnsProfileId = {{ $profile->test_profile_id }}" wire:click="startManagingColumns({{ $profile->test_profile_id }})" class="ui-button-manage">
+                                    <button type="button" x-on:click="managingColumnsProfileId = {{ $profile->test_profile_id }}" wire:click="startManagingColumns({{ $profile->test_profile_id }})" class="ui-button-outline gap-2">
                                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                             <path stroke-linecap="round" stroke-linejoin="round" d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" />
                                             <path stroke-linecap="round" stroke-linejoin="round" d="m19.4 15 .1.1a1.8 1.8 0 0 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3.1 1.1V19a1.8 1.8 0 0 1-3.6 0v-.2a1.8 1.8 0 0 0-3.1-1.1l-.1.1a1.8 1.8 0 0 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-1.1-3.1H3a1.8 1.8 0 0 1 0-3.6h.2a1.8 1.8 0 0 0 1.1-3.1l-.1-.1a1.8 1.8 0 0 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3.1-1.1V3a1.8 1.8 0 0 1 3.6 0v.2a1.8 1.8 0 0 0 3.1 1.1l.1-.1a1.8 1.8 0 0 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 1.1 3.1h.2a1.8 1.8 0 0 1 0 3.6h-.2a1.8 1.8 0 0 0-1.1 1.5Z" />
@@ -303,7 +369,7 @@ new class extends Component
                                         Manage Columns
                                     </button>
                                     @if ($profile->testColumns->isNotEmpty())
-                                        <button type="button" x-on:click="editingRowProfileId = {{ $profile->test_profile_id }}; editingPointId = null" wire:click="startAddingRow({{ $profile->test_profile_id }})" class="btn-add">
+                                        <button type="button" x-on:click="editingRowProfileId = {{ $profile->test_profile_id }}; editingPointId = null" wire:click="startAddingRow({{ $profile->test_profile_id }})" class="ui-button-outline gap-2">
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" d="M12 5v14M5 12h14" />
                                             </svg>
@@ -318,7 +384,7 @@ new class extends Component
                                             data-profile-id="{{ $profile->test_profile_id }}"
                                             data-profile-name="{{ $this->testTableProfileName($profile) }}"
                                             x-on:click="window.instrumentsDeskNotifications.testTableDeleteConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), profileName: $el.dataset.profileName })"
-                                            class="btn-delete"
+                                            class="management-action management-action-danger gap-2"
                                         >
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 10v6m4-6v6" />
@@ -332,7 +398,7 @@ new class extends Component
                                             data-profile-id="{{ $profile->test_profile_id }}"
                                             data-profile-name="{{ $this->testTableProfileName($profile) }}"
                                             x-on:click="window.instrumentsDeskNotifications.testTableArchiveConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), profileName: $el.dataset.profileName })"
-                                            class="btn-deactivate"
+                                            class="management-action management-action-neutral gap-2"
                                         >
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18v4H3zM5 10v9h14v-9M9 14h6" />
@@ -347,7 +413,7 @@ new class extends Component
                                             data-profile-id="{{ $profile->test_profile_id }}"
                                             data-profile-name="{{ $this->testTableProfileName($profile) }}"
                                             x-on:click="window.instrumentsDeskNotifications.testTableRestoreConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), profileName: $el.dataset.profileName })"
-                                            class="btn-activate"
+                                            class="ui-button-outline gap-2"
                                         >
                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M3 7.5 12 3l9 4.5-9 4.5-9-4.5ZM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5" />
@@ -359,40 +425,40 @@ new class extends Component
                         @endif
                             </div>
 
-                    <div class="flex flex-col gap-5 px-5 pb-5">
+                <div class="flex flex-col gap-5 px-5 pb-5 pt-5">
                             @if ($this->canEditTestTable($profile))
                                 <div
                                     x-show="managingColumnsProfileId == {{ $profile->test_profile_id }}"
                                     x-cloak
-                                    x-transition:enter="transition-opacity ease-out duration-[200ms] motion-reduce:duration-0"
+                                    x-transition:enter="transition ease-out duration-200"
                                     x-transition:enter-start="opacity-0"
                                     x-transition:enter-end="opacity-100"
-                                    x-transition:leave="transition-opacity ease-in duration-[180ms] motion-reduce:duration-0"
+                                    x-transition:leave="transition ease-in duration-[160ms]"
                                     x-transition:leave-start="opacity-100"
                                     x-transition:leave-end="opacity-0"
-                                    class="fixed inset-0 z-50 overflow-y-auto bg-navy/35 p-4 sm:p-8"
+                                    class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 sm:items-center motion-reduce:transition-none"
                                     role="dialog"
                                     aria-modal="true"
                                     aria-labelledby="manage-columns-title"
                                 >
                                     <div
-                                        x-transition:enter="transition ease-out duration-[200ms] motion-reduce:duration-0"
-                                        x-transition:enter-start="scale-[0.96] opacity-0"
-                                        x-transition:enter-end="scale-100 opacity-100"
-                                        x-transition:leave="transition ease-in duration-[180ms] motion-reduce:duration-0"
-                                        x-transition:leave-start="scale-100 opacity-100"
-                                        x-transition:leave-end="scale-[0.96] opacity-0"
-                                        class="mx-auto max-w-5xl overflow-hidden rounded-2xl border border-brand/20 bg-brand-soft shadow-2xl"
+                                        x-transition:enter="transition ease-out duration-[220ms]"
+                                        x-transition:enter-start="translate-y-2 opacity-0"
+                                        x-transition:enter-end="translate-y-0 opacity-100"
+                                        x-transition:leave="transition ease-in duration-[160ms]"
+                                        x-transition:leave-start="translate-y-0 opacity-100"
+                                        x-transition:leave-end="translate-y-2 opacity-0"
+                                        class="mx-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_rgba(15,39,64,0.16)] motion-reduce:transition-none"
                                     >
-                                        <x-modal-header icon="settings-2">
+                                        <x-modal-header icon="settings-2" variant="light">
                                             <x-slot:title>
                                                 <h2 id="manage-columns-title" class="text-base font-semibold">Manage Columns</h2>
                                             </x-slot:title>
                                             <x-slot:subtitle>
-                                                <p class="mt-1 text-sm text-brand-soft">{{ $this->testTableProfileName($profile) }}</p>
+                                                <p class="mt-1 text-sm text-muted">{{ $this->testTableProfileName($profile) }}</p>
                                             </x-slot:subtitle>
                                             <x-slot:close>
-                                                <button type="button" x-on:click="managingColumnsProfileId = null" wire:click="cancelManagingColumns" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white" aria-label="Close Manage Columns">&times;</button>
+                                                <button type="button" x-on:click="managingColumnsProfileId = null" wire:click="cancelManagingColumns" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-muted transition hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" aria-label="Close Manage Columns">&times;</button>
                                             </x-slot:close>
                                         </x-modal-header>
                                         <div class="flex max-h-[calc(100vh-9rem)] flex-col gap-4 overflow-y-auto p-4 sm:p-6">
@@ -408,15 +474,15 @@ new class extends Component
                                             <h3 class="text-sm font-semibold text-navy">Existing Columns</h3>
                                             <p class="text-sm text-muted">Drag columns to reorder them, or edit their settings.</p>
                                         </div>
-                                        <ul class="flex flex-col gap-2" data-column-sort-list data-component-id="{{ $this->getId() }}" data-profile-id="{{ $profile->test_profile_id }}" aria-label="Test table columns">
+                                        <ul class="divide-y divide-line overflow-hidden rounded-xl border border-line/80 bg-white" data-column-sort-list data-component-id="{{ $this->getId() }}" data-profile-id="{{ $profile->test_profile_id }}" aria-label="Test table columns">
                                             @foreach ($profile->testColumns as $column)
-                                                <li wire:key="manage-column-{{ $column->test_column_id }}" draggable="true" data-column-sort-item data-column-id="{{ $column->test_column_id }}" aria-grabbed="false" title="Drag to reorder" class="flex cursor-grab flex-col gap-2 rounded-lg bg-white px-3 py-3 transition-shadow active:cursor-grabbing sm:flex-row sm:items-center sm:justify-between">
+                                                <li wire:key="manage-column-{{ $column->test_column_id }}" draggable="true" data-column-sort-item data-column-id="{{ $column->test_column_id }}" aria-grabbed="false" title="Drag to reorder" class="flex cursor-grab flex-col gap-2 px-3 py-3 transition-colors hover:bg-[#f3f7fb] active:cursor-grabbing sm:flex-row sm:items-center sm:justify-between">
                                                     <div>
                                                         <p class="flex items-center gap-2 text-sm font-semibold text-navy"><span class="select-none text-muted" aria-hidden="true">⋮⋮</span>{{ $column->column_label }}</p>
                                                         <p class="text-xs text-muted">{{ $column->column_key }} · {{ $this->columnSummary($column) }}</p>
                                                     </div>
                                                     <div class="flex flex-wrap gap-2">
-                                                        <button type="button" wire:click="editTestColumn({{ $profile->test_profile_id }}, {{ $column->test_column_id }})" class="btn-edit">
+                                                        <button type="button" wire:click="editTestColumn({{ $profile->test_profile_id }}, {{ $column->test_column_id }})" class="management-action management-action-edit">
                                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                                 <path stroke-linecap="round" stroke-linejoin="round" d="m4 16 10.5-10.5a2.12 2.12 0 0 1 3 3L7 19H4v-3Z" />
                                                                 <path stroke-linecap="round" d="m13 7 4 4" />
@@ -428,9 +494,10 @@ new class extends Component
                                                             data-component-id="{{ $this->getId() }}"
                                                             data-profile-id="{{ $profile->test_profile_id }}"
                                                             data-column-id="{{ $column->test_column_id }}"
+                                                            data-profile-name="{{ $profile->profile_name }}"
                                                             data-column-label="{{ $column->column_label }}"
-                                                            x-on:click="window.instrumentsDeskNotifications.testColumnRemovalConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), columnId: Number($el.dataset.columnId), columnLabel: $el.dataset.columnLabel })"
-                                                            class="btn-delete"
+                                                            x-on:click="window.instrumentsDeskNotifications.testColumnRemovalConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), columnId: Number($el.dataset.columnId), profileName: $el.dataset.profileName, columnLabel: $el.dataset.columnLabel })"
+                                                            class="management-action management-action-danger"
                                                         >
                                                             <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 10v6m4-6v6" />
@@ -441,7 +508,7 @@ new class extends Component
                                                 </li>
                                             @endforeach
                                         </ul>
-                                        <div class="border-t border-brand/25"></div>
+                                        <div class="border-t border-line/80"></div>
                                     @endif
                                     @endif
 
@@ -587,12 +654,12 @@ new class extends Component
                                                 @endif
                                             </div>
                                         @endif
-                                        <div class="sticky bottom-0 z-10 -mx-1 flex gap-2 border-t border-brand/25 bg-brand-soft/95 px-1 py-3 shadow-[0_-8px_16px_rgba(214,228,240,0.85)] backdrop-blur-sm">
-                                            <button type="submit" class="ui-button-primary" wire:loading.attr="disabled" wire:target="saveTestColumn">
+                                        <div class="sticky bottom-0 z-10 -mx-1 flex justify-end gap-2 border-t border-line/80 bg-white px-1 py-3">
+                                            <button type="button" wire:click="{{ $editingColumnId === null ? 'cancelManagingColumns' : 'cancelEditingColumn' }}" class="ui-button-secondary">{{ $editingColumnId === null ? 'Close' : 'Cancel' }}</button>
+                                            <button type="submit" class="ui-button-export" wire:loading.attr="disabled" wire:target="saveTestColumn">
                                                 <span wire:loading.remove wire:target="saveTestColumn">{{ $editingColumnId === null ? 'Save column' : 'Update column' }}</span>
                                                 <span wire:loading wire:target="saveTestColumn">Saving...</span>
                                             </button>
-                                            <button type="button" wire:click="{{ $editingColumnId === null ? 'cancelManagingColumns' : 'cancelEditingColumn' }}" class="ui-button-secondary">{{ $editingColumnId === null ? 'Close' : 'Cancel' }}</button>
                                         </div>
                                     </form>
                                 </div>
@@ -602,14 +669,14 @@ new class extends Component
 
                             @if ($profile->testColumns->isNotEmpty())
                                 <div class="overflow-x-auto">
-                                    <table class="ui-table">
-                                        <thead class="bg-navy text-xs font-medium text-white">
+                                    <table class="management-table w-full min-w-[720px]">
+                                        <thead>
                                             <tr>
                                                 @foreach ($profile->testColumns as $column)
                                                     <th scope="col" wire:key="test-column-{{ $column->test_column_id }}" class="px-5 py-3 font-medium">
                                                         {{ $column->column_label }}
                                                         @if (filled($column->unit))
-                                                            <span class="font-normal text-white/70">({{ $column->unit }})</span>
+                                                            <span class="font-normal text-navy/60">({{ $column->unit }})</span>
                                                         @endif
                                                     </th>
                                                 @endforeach
@@ -618,9 +685,9 @@ new class extends Component
                                                 @endif
                                             </tr>
                                         </thead>
-                                        <tbody class="divide-y divide-white/70">
+                                        <tbody>
                                             @forelse ($profile->testPoints as $point)
-                                                <tr wire:key="test-point-{{ $point->test_point_id }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec]">
+                                                <tr wire:key="test-point-{{ $point->test_point_id }}">
                                                     @foreach ($profile->testColumns as $column)
                                                         <td wire:key="test-cell-{{ $point->test_point_id }}-{{ $column->test_column_id }}" @class([
                                                             'px-5 py-3.5 text-navy',
@@ -630,7 +697,7 @@ new class extends Component
                                                     @if ($this->canEditTestTable($profile))
                                                     <td class="px-5 py-3.5">
                                                         <div class="flex flex-wrap gap-2">
-                                                            <button type="button" wire:click="editTestRow({{ $profile->test_profile_id }}, {{ $point->test_point_id }})" class="btn-edit">
+                                                            <button type="button" wire:click="editTestRow({{ $profile->test_profile_id }}, {{ $point->test_point_id }})" class="management-action management-action-edit gap-2">
                                                                 <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                                     <path stroke-linecap="round" stroke-linejoin="round" d="m4 16 10.5-10.5a2.12 2.12 0 0 1 3 3L7 19H4v-3Z" />
                                                                     <path stroke-linecap="round" d="m13 7 4 4" />
@@ -642,8 +709,10 @@ new class extends Component
                                                                 data-component-id="{{ $this->getId() }}"
                                                                 data-profile-id="{{ $profile->test_profile_id }}"
                                                                 data-point-id="{{ $point->test_point_id }}"
-                                                                x-on:click="window.instrumentsDeskNotifications.testRowRemovalConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), pointId: Number($el.dataset.pointId) })"
-                                                                class="btn-delete"
+                                                                data-profile-name="{{ $profile->profile_name }}"
+                                                                data-point-order="{{ $point->point_order }}"
+                                                                x-on:click="window.instrumentsDeskNotifications.testRowRemovalConfirmation({ componentId: $el.dataset.componentId, profileId: Number($el.dataset.profileId), pointId: Number($el.dataset.pointId), profileName: $el.dataset.profileName, pointOrder: Number($el.dataset.pointOrder) })"
+                                                                class="management-action management-action-danger gap-2"
                                                             >
                                                                 <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                                     <path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 10v6m4-6v6" />
@@ -705,8 +774,8 @@ new class extends Component
                             <p class="text-sm text-navy/70">No columns yet. Use Manage Columns to create the first column. The legacy layout stays on the instrument detail page until then.</p>
                             @else
                                 <div class="overflow-x-auto">
-                                    <table class="ui-table">
-                                        <thead class="bg-navy text-xs font-medium text-white">
+                                    <table class="management-table w-full min-w-[720px]">
+                                        <thead>
                                             <tr>
                                                 <th scope="col" class="px-5 py-3 font-medium">Point</th>
                                                 <th scope="col" class="px-5 py-3 font-medium">Nominal</th>
@@ -716,9 +785,9 @@ new class extends Component
                                                 <th scope="col" class="px-5 py-3 font-medium">Description</th>
                                             </tr>
                                         </thead>
-                                        <tbody class="divide-y divide-white/70">
+                                        <tbody>
                                             @foreach ($profile->testPoints as $point)
-                                            <tr wire:key="legacy-point-{{ $point->test_point_id }}" class="odd:bg-[#d6e4f0] even:bg-[#c5d8ec]">
+                                            <tr wire:key="legacy-point-{{ $point->test_point_id }}">
                                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ $point->point_order }}</td>
                                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ filled($point->nominal_value) ? $point->nominal_value : '—' }}</td>
                                                     <td class="px-5 py-3.5 text-navy">{{ filled($point->unit) ? $point->unit : '—' }}</td>
@@ -733,7 +802,7 @@ new class extends Component
                             <p class="text-sm text-navy/70">This table still uses the legacy layout. Add columns to switch it to the dynamic editor.</p>
                             @endif
                             @if (filled($this->testTableRemarks($profile)))
-                                <section class="mt-5 rounded-xl border border-brand/20 bg-[#edf4fa] p-4 sm:p-5" aria-labelledby="test-table-remarks-heading">
+                                <section class="mt-4 rounded-lg border border-line/80 bg-slate-50 p-4" aria-labelledby="test-table-remarks-heading">
                                     <h4 id="test-table-remarks-heading" class="text-sm font-semibold text-navy">Remarks</h4>
                                     <p class="mt-2 whitespace-pre-line break-words text-sm leading-6 text-navy/75">{{ $this->testTableRemarks($profile) }}</p>
                                 </section>
@@ -742,47 +811,46 @@ new class extends Component
             @endif
         </section>
             </div>
-        </section>
 
     @if ($profile !== null && $this->canEditTestTable($profile))
         <div
-            x-show="editingRowProfileId == {{ $profile->test_profile_id }} && editingPointId !== null"
+            x-show="editingRowProfileId == {{ $profile->test_profile_id }} && (editingPointId !== null || addingTestRow)"
             x-cloak
-            x-transition:enter="transition-opacity ease-out duration-[200ms] motion-reduce:duration-0"
+            x-transition:enter="transition ease-out duration-200"
             x-transition:enter-start="opacity-0"
             x-transition:enter-end="opacity-100"
-            x-transition:leave="transition-opacity ease-in duration-[180ms] motion-reduce:duration-0"
+            x-transition:leave="transition ease-in duration-[160ms]"
             x-transition:leave-start="opacity-100"
             x-transition:leave-end="opacity-0"
-            class="fixed inset-0 z-50 overflow-y-auto bg-navy/35 p-4 sm:p-8"
+            class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 sm:items-center motion-reduce:transition-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="test-row-modal-title"
         >
             <div
-                x-transition:enter="transition ease-out duration-[200ms] motion-reduce:duration-0"
-                x-transition:enter-start="scale-[0.96] opacity-0"
-                x-transition:enter-end="scale-100 opacity-100"
-                x-transition:leave="transition ease-in duration-[180ms] motion-reduce:duration-0"
-                x-transition:leave-start="scale-100 opacity-100"
-                x-transition:leave-end="scale-[0.96] opacity-0"
-                class="mx-auto flex max-h-[calc(100vh-4rem)] max-w-2xl flex-col overflow-hidden rounded-2xl border border-brand/20 bg-brand-soft shadow-2xl"
+                x-transition:enter="transition ease-out duration-[220ms]"
+                x-transition:enter-start="translate-y-2 opacity-0"
+                x-transition:enter-end="translate-y-0 opacity-100"
+                x-transition:leave="transition ease-in duration-[160ms]"
+                x-transition:leave-start="translate-y-0 opacity-100"
+                x-transition:leave-end="translate-y-2 opacity-0"
+                class="mx-auto flex max-h-[calc(100vh-4rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_rgba(15,39,64,0.16)] motion-reduce:transition-none"
             >
-                <x-modal-header icon="{{ $addingTestRow ? 'plus' : 'pencil' }}">
+                <x-modal-header icon="{{ $addingTestRow ? 'plus' : 'pencil' }}" variant="light">
                     <x-slot:title>
                         <h2 id="test-row-modal-title" class="text-base font-semibold">{{ $addingTestRow ? 'Add Test Row' : 'Edit Test Row' }}</h2>
                     </x-slot:title>
                     <x-slot:subtitle>
-                        <p class="mt-1 text-sm text-brand-soft">{{ $this->testTableProfileName($profile) }}</p>
+                        <p class="mt-1 text-sm text-muted">{{ $this->testTableProfileName($profile) }}</p>
                     </x-slot:subtitle>
                     <x-slot:close>
-                        <button type="button" x-on:click="editingRowProfileId = null; editingPointId = null" wire:click="cancelEditingRow" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white" aria-label="Close Test Row modal">&times;</button>
+                        <button type="button" x-on:click="editingRowProfileId = null; editingPointId = null" wire:click="cancelEditingRow" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-muted transition hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" aria-label="Close Test Row modal">&times;</button>
                     </x-slot:close>
                 </x-modal-header>
 
                 <div class="flex-1 overflow-y-auto p-5 sm:p-6">
                     <form wire:submit="saveTestRow" class="flex flex-col gap-4">
-                        <p class="text-sm text-navy/70">Template values can be filled or left blank. Engineer and calculated values are entered elsewhere.</p>
+                        <p class="rounded-lg border border-line/80 bg-slate-50 px-3 py-2 text-sm text-muted">Template values can be filled or left blank. Engineer and calculated values are entered elsewhere.</p>
 
                         @foreach ($profile->testColumns as $column)
                             @if ($column->value_source === 'template')
@@ -813,17 +881,17 @@ new class extends Component
                                             <span class="font-normal text-muted">({{ $column->unit }})</span>
                                         @endif
                                     </p>
-                                    <p class="rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy/70">Filled during calibration</p>
+                                    <p class="rounded-lg border border-line bg-slate-50 px-3 py-2 text-sm text-muted">Filled during calibration</p>
                                 </div>
                             @endif
                         @endforeach
 
-                        <div class="sticky bottom-0 z-10 -mx-1 flex gap-2 border-t border-brand/25 bg-brand-soft/95 px-1 py-3 shadow-[0_-8px_16px_rgba(214,228,240,0.85)] backdrop-blur-sm">
-                            <button type="submit" class="ui-button-primary" wire:loading.attr="disabled" wire:target="saveTestRow">
+                        <div class="sticky bottom-0 z-10 -mx-1 flex justify-end gap-2 border-t border-line/80 bg-white px-1 py-3">
+                            <button type="button" x-on:click="editingRowProfileId = null; editingPointId = null" wire:click="cancelEditingRow" class="ui-button-secondary" wire:loading.attr="disabled">Cancel</button>
+                            <button type="submit" class="ui-button-export" wire:loading.attr="disabled" wire:target="saveTestRow">
                                 <span wire:loading.remove wire:target="saveTestRow">Save Row</span>
                                 <span wire:loading wire:target="saveTestRow">Saving...</span>
                             </button>
-                            <button type="button" x-on:click="editingRowProfileId = null; editingPointId = null" wire:click="cancelEditingRow" class="ui-button-secondary" wire:loading.attr="disabled">Cancel</button>
                         </div>
                     </form>
                 </div>
@@ -834,40 +902,40 @@ new class extends Component
     <div
         x-show="addingTestTable || editingProfileId !== null"
         x-cloak
-        x-transition:enter="transition-opacity ease-out duration-[200ms] motion-reduce:duration-0"
+        x-transition:enter="transition ease-out duration-200"
         x-transition:enter-start="opacity-0"
         x-transition:enter-end="opacity-100"
-        x-transition:leave="transition-opacity ease-in duration-[180ms] motion-reduce:duration-0"
+        x-transition:leave="transition ease-in duration-[160ms]"
         x-transition:leave-start="opacity-100"
         x-transition:leave-end="opacity-0"
-        class="fixed inset-0 z-50 overflow-y-auto bg-navy/35 p-4 sm:p-8"
+        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 sm:items-center motion-reduce:transition-none"
         role="dialog"
         aria-modal="true"
         aria-labelledby="test-table-modal-title"
     >
             <div
-                x-transition:enter="transition ease-out duration-[200ms] motion-reduce:duration-0"
-                x-transition:enter-start="scale-[0.96] opacity-0"
-                x-transition:enter-end="scale-100 opacity-100"
-                x-transition:leave="transition ease-in duration-[180ms] motion-reduce:duration-0"
-                x-transition:leave-start="scale-100 opacity-100"
-                x-transition:leave-end="scale-[0.96] opacity-0"
-                class="mx-auto flex max-h-[calc(100vh-4rem)] max-w-xl flex-col overflow-hidden rounded-2xl border border-brand/20 bg-brand-soft shadow-2xl"
+                x-transition:enter="transition ease-out duration-[220ms]"
+                x-transition:enter-start="translate-y-2 opacity-0"
+                x-transition:enter-end="translate-y-0 opacity-100"
+                x-transition:leave="transition ease-in duration-[160ms]"
+                x-transition:leave-start="translate-y-0 opacity-100"
+                x-transition:leave-end="translate-y-2 opacity-0"
+                class="mx-auto flex max-h-[calc(100vh-4rem)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_rgba(15,39,64,0.16)] motion-reduce:transition-none"
             >
-                <x-modal-header icon="{{ $addingTestTable ? 'plus' : 'pencil' }}">
+                <x-modal-header icon="{{ $addingTestTable ? 'plus' : 'pencil' }}" variant="light">
                     <x-slot:title>
                         <h2 id="test-table-modal-title" class="text-base font-semibold">
                             {{ $addingTestTable ? 'Add Test Table' : 'Edit Test Table' }}
                         </h2>
                     </x-slot:title>
                     <x-slot:subtitle>
-                        <p class="mt-1 text-sm text-brand-soft">Test table configuration</p>
+                        <p class="mt-1 text-sm text-muted">Test table configuration</p>
                     </x-slot:subtitle>
                     <x-slot:close>
                         <button
                             type="button"
                             x-on:click="addingTestTable = false; editingProfileId = null" wire:click="{{ $addingTestTable ? 'cancelAddingTestTable' : 'cancelEditingTestTable' }}"
-                            class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white"
+                            class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-muted transition hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                             aria-label="Close Test Table modal"
                         >&times;</button>
                     </x-slot:close>
@@ -917,13 +985,13 @@ new class extends Component
                                 @enderror
                             </div>
 
-                            <div class="sticky bottom-0 z-10 -mx-1 flex gap-2 border-t border-brand/25 bg-brand-soft/95 px-1 py-3 shadow-[0_-8px_16px_rgba(214,228,240,0.85)] backdrop-blur-sm">
-                                <button type="submit" class="ui-button-primary" wire:loading.attr="disabled">
-                                    <span wire:loading.remove>{{ $addingTestTable ? 'Create Table' : 'Save' }}</span>
-                                    <span wire:loading>Saving...</span>
-                                </button>
+                            <div class="sticky bottom-0 z-10 -mx-1 flex justify-end gap-2 border-t border-line/80 bg-white px-1 py-3">
                                 <button type="button" x-on:click="addingTestTable = false; editingProfileId = null" wire:click="{{ $addingTestTable ? 'cancelAddingTestTable' : 'cancelEditingTestTable' }}" class="ui-button-secondary" wire:loading.attr="disabled">
                                     Cancel
+                                </button>
+                                <button type="submit" class="ui-button-export" wire:loading.attr="disabled" wire:target="saveTestTable,saveEditedTestTable">
+                                    <span wire:loading.remove wire:target="saveTestTable,saveEditedTestTable">{{ $addingTestTable ? 'Create Table' : 'Save' }}</span>
+                                    <span wire:loading wire:target="saveTestTable,saveEditedTestTable">Saving...</span>
                                 </button>
                             </div>
                         </form>

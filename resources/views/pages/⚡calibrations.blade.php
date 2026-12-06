@@ -871,41 +871,42 @@ new class extends Component
         x-transition:enter="transition ease-out duration-200"
         x-transition:enter-start="opacity-0"
         x-transition:enter-end="opacity-100"
-        x-transition:leave="transition ease-in duration-180"
+        x-transition:leave="transition ease-in duration-[160ms]"
         x-transition:leave-start="opacity-100"
         x-transition:leave-end="opacity-0"
-        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/40 px-4 py-8 sm:items-center"
+        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 sm:items-center motion-reduce:transition-none"
         role="presentation"
         x-on:click.self="$wire.closeExportModal()"
     >
         <div
             x-show="exportModalOpen"
-            x-transition:enter="transition ease-out duration-200"
-            x-transition:enter-start="scale-95 opacity-0"
-            x-transition:enter-end="scale-100 opacity-100"
-            x-transition:leave="transition ease-in duration-180"
-            x-transition:leave-start="scale-100 opacity-100"
-            x-transition:leave-end="scale-95 opacity-0"
-            class="w-full max-w-xl overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-2xl motion-reduce:transition-none"
+            x-transition:enter="transition ease-out duration-[220ms]"
+            x-transition:enter-start="translate-y-2 opacity-0"
+            x-transition:enter-end="translate-y-0 opacity-100"
+            x-transition:leave="transition ease-in duration-[160ms]"
+            x-transition:leave-start="translate-y-0 opacity-100"
+            x-transition:leave-end="translate-y-2 opacity-0"
+            class="w-full max-w-[560px] overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-24px_rgb(15_23_42/0.42)] motion-reduce:transition-none"
             role="dialog"
             aria-modal="true"
             aria-labelledby="calibration-report-export-heading"
+            aria-describedby="calibration-report-export-description"
             x-on:click.stop
         >
-            <div class="flex items-start justify-between bg-navy px-5 py-4">
+            <div class="flex items-start justify-between gap-4 border-b border-line/80 bg-white px-5 py-4">
                 <div class="flex items-start gap-3">
-                    <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-white/15 text-white" aria-hidden="true">
+                    <span class="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg border border-brand/10 bg-brand/10 text-brand" aria-hidden="true">
                         <svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.8">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M6 3.75h8.25L19 8.5v11.75H6V3.75Z" />
                             <path stroke-linecap="round" stroke-linejoin="round" d="M14 3.75V9h5M9 13h7M9 16h5" />
                         </svg>
                     </span>
                     <div>
-                        <h2 id="calibration-report-export-heading" class="text-base font-semibold tracking-tight text-white">Export Calibration Report</h2>
-                        <p class="mt-1 text-sm text-white/80">Select the year and location for your Excel report.</p>
+                        <h2 id="calibration-report-export-heading" class="text-base font-semibold tracking-tight text-navy">Export Calibration Report</h2>
+                        <p id="calibration-report-export-description" class="mt-1 text-sm text-muted">Select the year and location for your Excel report.</p>
                     </div>
                 </div>
-                <button type="button" class="text-xl leading-none text-white/80 hover:text-white" aria-label="Close" x-on:click="$wire.closeExportModal()">&times;</button>
+                <button type="button" class="grid size-9 shrink-0 place-items-center rounded-lg text-xl leading-none text-muted transition-colors hover:bg-slate-100 hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-reduce:transition-none" aria-label="Close" x-on:click="$wire.closeExportModal()">&times;</button>
             </div>
 
             <div class="space-y-5 px-5 py-5">
@@ -929,7 +930,7 @@ new class extends Component
                     </label>
                 </div>
 
-                <div class="rounded-xl border border-brand/20 bg-white px-4 py-3 text-sm text-navy">
+                <div class="rounded-xl border border-line/80 bg-slate-50 px-4 py-3 text-sm text-navy">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="font-medium">Selected report</span>
                         <span class="text-xs font-semibold uppercase tracking-wide text-muted">Excel (.xlsx)</span>
@@ -938,11 +939,11 @@ new class extends Component
                 </div>
             </div>
 
-            <div class="flex flex-wrap items-center justify-end gap-3 border-t border-brand/20 px-5 py-4">
+            <div class="flex flex-wrap items-center justify-end gap-3 border-t border-line/80 bg-white px-5 py-4">
                 <button type="button" class="ui-button-secondary" x-on:click="$wire.closeExportModal()">Cancel</button>
                 <a
                     href="{{ route('calibration-reports.export', array_filter(['year' => $exportYear, 'location' => $exportLocation], fn (mixed $value): bool => filled($value))) }}"
-                    class="ui-button-primary"
+                    class="ui-button-export"
                     x-bind:aria-disabled="exportDownloading ? 'true' : 'false'"
                     x-bind:class="exportDownloading ? 'pointer-events-none opacity-60' : ''"
                     x-on:click="exportDownloading = true; exportModalOpen = false"

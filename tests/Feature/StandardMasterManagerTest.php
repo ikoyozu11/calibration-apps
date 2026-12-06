@@ -48,6 +48,22 @@ it('creates and edits a standard from the master page', function () {
         ->assertDontSee('0.0001 - 10.0000 gr');
 });
 
+it('renders the edit standard modal with the accepted pure light presentation', function () {
+    createInstrumentDetailTestTables();
+    insertStandardMaster(10, 'STD-0010', 'Pressure Drop Standard', null, 'ET4276');
+
+    Livewire::test('pages::standards')
+        ->call('startEditing', 10)
+        ->assertSee('data-standard-master-modal', false)
+        ->assertSee('bg-white', false)
+        ->assertSee('text-navy', false)
+        ->assertSee('text-muted', false)
+        ->assertSee('Cancel', false)
+        ->assertSee('Save Changes', false)
+        ->assertDontSee('bg-navy/40', false)
+        ->assertDontSee('border-brand/15 bg-brand-soft shadow-2xl', false);
+});
+
 it('dispatches confirmation events before saving or deleting a standard', function () {
     createInstrumentDetailTestTables();
     insertStandardMaster(10, 'STD-0010', 'Pressure Drop Standard', null, 'ET4276');

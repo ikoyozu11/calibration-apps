@@ -5,12 +5,14 @@ use App\CalibrationSessions\CalibrationSessionConnection;
 use App\CalibrationSessions\RecordCalibrationSessionHttpConnection;
 use App\CalibrationSessions\RecordCalibrationStandardUsageException;
 use App\CalibrationSessions\ResolveCalibrationRequirementException;
+use App\CalibrationSessions\SaveCalibrationSessionChangesException;
 use App\Models\Calibration;
 use App\Models\InstrumentTypeRequirement;
 use Illuminate\Config\Repository;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\View\ViewException;
 use Livewire\Livewire;
 use Tests\TestRefusingPostgresConnector;
 
@@ -42,12 +44,10 @@ function usageUiArrange(
 function usageUiAdd(int $standardId, string $range = '', string $unit = '', string $purpose = '', string $remarks = ''): mixed
 {
     return calibrationSessionPinningUiPage()
-        ->set('usageStandardId', (string) $standardId)
-        ->set('newUsageRange', $range)
-        ->set('newUsageUnit', $unit)
-        ->set('newUsagePurpose', $purpose)
-        ->set('newUsageRemarks', $remarks)
-        ->call('addStandardUsage');
+        ->call('openAddStandardModal')
+        ->set('modalStandardIds', [(string) $standardId])
+        ->call('addSelectedStandards')
+        ->call('saveChanges');
 }
 
 /**
@@ -57,7 +57,7 @@ function usageUiSave(array $standardIds): mixed
 {
     return calibrationSessionPinningUiPage()
         ->set('draftStandardIds', array_map(static fn (int $standardId): string => (string) $standardId, $standardIds))
-        ->call('saveStandards');
+        ->call('saveChanges');
 }
 
 function usageUiRow(int $usageId): ?object
@@ -71,17 +71,16 @@ it('lets an administrator add an assigned standard', function () {
     usageUiArrange();
     actingAsRole(ApplicationRoleName::Administrator);
 
-    $this->get(route('calibrations.show', 5))
-        ->assertOk()
+    calibrationSessionPinningUiPage()
+        ->call('openAddStandardModal')
         ->assertSee('Add Standard')
         ->assertSee('Pressure Gauge')
         ->assertSee('0.1 class')
         ->assertSee('SN-5')
         ->assertDontSee('STD-5 ·', false);
 
-    usageUiAdd(5, '', '', 'Working standard', 'Bench A')
-        ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+    usageUiAdd(5)
+        ->assertHasNoErrors();
 
     expect(usageUiRow(1))->toMatchArray([
         'calibration_id' => 5,
@@ -89,8 +88,8 @@ it('lets an administrator add an assigned standard', function () {
         'usage_order' => 1,
         'standard_range' => '0-100',
         'standard_unit' => 'kPa',
-        'usage_purpose' => 'Working standard',
-        'remarks' => 'Bench A',
+        'usage_purpose' => null,
+        'remarks' => null,
         'snapshot_standard_code' => 'STD-5',
         'snapshot_instrument_name' => 'Pressure Gauge',
         'snapshot_type_specification' => '0.1 class',
@@ -109,7 +108,7 @@ it('provides a close button for the add standard modal', function () {
         ->assertSee('Add Standard')
         ->assertSee('aria-label="Close Add Standard"', false)
         ->call('closeAddStandardModal')
-        ->assertDontSee('aria-label="Close Add Standard"', false);
+        ->assertSet('addingStandards', false);
 });
 
 it('lets an engineer add an assigned standard', function () {
@@ -172,7 +171,7 @@ it('rejects standard usage changes on an external session', function () {
         ->assertDontSee('Add Standard');
 
     usageUiAdd(5)
-        ->assertHasErrors(['addStandardUsage' => RecordCalibrationStandardUsageException::invalidCalibrationMethod()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => SaveCalibrationSessionChangesException::invalidSession()->getMessage()]);
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(0);
 });
@@ -192,7 +191,7 @@ it('keeps completed sessions read-only for standard usage', function () {
         ->assertDontSee('Record Standard Usage');
 
     usageUiAdd(6)
-        ->assertHasErrors(['addStandardUsage' => RecordCalibrationStandardUsageException::invalidCalibrationStatus()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => SaveCalibrationSessionChangesException::invalidSession()->getMessage()]);
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(1);
 });
@@ -344,23 +343,14 @@ it('does not auto-resolve an unresolved standards requirement', function () {
         ->value('resolved_mode'))->toBeNull();
 });
 
-it('lists assigned standards for the session instrument type and excludes others', function () {
+it('lists assigned standards in the add-standard catalog and excludes others', function () {
     usageUiArrange();
 
-    $this->get(route('calibrations.show', 5))
-        ->assertOk()
-        ->assertSee('Pressure Gauge')
-        ->assertSee('STD-5')
-        ->assertSee('Temperature Probe')
-        ->assertSee('STD-6')
-        ->assertDontSee('Unassigned Calibrator')
-        ->assertDontSee('STD-7')
-        ->assertDontSee('Other Type Standard')
-        ->assertDontSee('STD-8');
+    $page = calibrationSessionPinningUiPage()->call('openAddStandardModal');
+    $ids = collect($page->instance()->candidateStandards())->pluck('standard_id')->all();
 
-    $ids = collect(calibrationSessionPinningUiPage()->instance()->displayedStandards())->pluck('standard_id')->all();
-
-    expect($ids)->toBe([5, 6]);
+    expect($ids)->toBe([5, 6])
+        ->and(collect($page->instance()->displayedStandards())->pluck('standard_id')->all())->toBe([]);
 });
 
 it('excludes standards already recorded on the session', function () {
@@ -395,13 +385,17 @@ it('applies assignment default range and unit when those fields are left empty',
         ->and(DB::table('instrument_type_standard_assignment')->where('standard_id', 5)->value('default_range'))->toBe('0-100');
 });
 
-it('stores an explicit range and unit instead of the assignment defaults', function () {
+it('preserves assignment range and unit across an unrelated Global Save', function () {
     usageUiArrange();
 
-    usageUiAdd(5, '1-5', 'psi')->assertHasNoErrors();
+    usageUiAdd(5)->assertHasNoErrors();
+    calibrationSessionPinningUiPage()
+        ->set('resume', 'Retain the selected standard details.')
+        ->call('saveChanges')
+        ->assertHasNoErrors();
 
-    expect(usageUiRow(1)?->standard_range)->toBe('1-5')
-        ->and(usageUiRow(1)?->standard_unit)->toBe('psi')
+    expect(usageUiRow(1)?->standard_range)->toBe('0-100')
+        ->and(usageUiRow(1)?->standard_unit)->toBe('kPa')
         ->and(DB::table('instrument_type_standard_assignment')->where('standard_id', 5)->value('default_range'))->toBe('0-100');
 });
 
@@ -411,8 +405,13 @@ it('rejects a duplicate standard usage without modifying the master catalog', fu
     $assignment = (array) DB::table('instrument_type_standard_assignment')->where('instrument_type_standard_assignment_id', 1)->first();
 
     usageUiAdd(5)->assertHasNoErrors();
-    usageUiAdd(5)
-        ->assertHasErrors(['addStandardUsage' => RecordCalibrationStandardUsageException::duplicateStandardUsage()->getMessage()]);
+    calibrationSessionPinningUiPage()
+        ->call('openAddStandardModal')
+        ->set('modalStandardIds', ['5'])
+        ->call('addSelectedStandards')
+        ->assertHasNoErrors()
+        ->call('saveChanges')
+        ->assertHasNoErrors();
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(1)
         ->and((array) DB::table('standard_master')->where('standard_id', 5)->first())->toBe($master)
@@ -422,8 +421,11 @@ it('rejects a duplicate standard usage without modifying the master catalog', fu
 it('rejects an unassigned standard', function () {
     usageUiArrange();
 
-    usageUiAdd(7)
-        ->assertHasErrors(['addStandardUsage' => RecordCalibrationStandardUsageException::missingAssignment()->getMessage()]);
+    calibrationSessionPinningUiPage()
+        ->call('openAddStandardModal')
+        ->set('modalStandardIds', ['7'])
+        ->call('addSelectedStandards')
+        ->assertHasNoErrors();
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(0);
 });
@@ -432,9 +434,9 @@ it('rejects add without a standard selection', function () {
     usageUiArrange();
 
     calibrationSessionPinningUiPage()
-        ->set('usageStandardId', '')
-        ->call('addStandardUsage')
-        ->assertHasErrors('usageStandardId');
+        ->call('openAddStandardModal')
+        ->call('addSelectedStandards')
+        ->assertHasErrors('modalStandardIds');
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(0);
 });
@@ -451,14 +453,13 @@ it('updates range, unit, purpose, and remarks without changing identity', functi
         ->set('usageDetails.1.purpose', 'Adjusted')
         ->set('usageDetails.1.remarks', 'Second')
         ->call('updateStandardUsage', 1)
-        ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertHasErrors(['usageDetails' => 'Use Save Changes to persist internal calibration updates.']);
 
     expect(usageUiRow(1))->toMatchArray([
-        'standard_range' => '2-8',
-        'standard_unit' => 'mbar',
-        'usage_purpose' => 'Adjusted',
-        'remarks' => 'Second',
+        'standard_range' => '0-100',
+        'standard_unit' => 'kPa',
+        'usage_purpose' => null,
+        'remarks' => null,
         'standard_id' => 5,
         'snapshot_standard_code' => 'STD-5',
         'snapshot_instrument_name' => 'Pressure Gauge',
@@ -478,11 +479,11 @@ it('clears nullable usage details when update values are empty', function () {
         ->set('usageDetails.1.purpose', '')
         ->set('usageDetails.1.remarks', '')
         ->call('updateStandardUsage', 1)
-        ->assertHasNoErrors();
+        ->assertHasErrors(['usageDetails' => 'Use Save Changes to persist internal calibration updates.']);
 
     expect(usageUiRow(1))->toMatchArray([
-        'standard_range' => null,
-        'standard_unit' => null,
+        'standard_range' => '0-100',
+        'standard_unit' => 'kPa',
         'usage_purpose' => null,
         'remarks' => null,
         'standard_id' => 5,
@@ -490,7 +491,7 @@ it('clears nullable usage details when update values are empty', function () {
     ]);
 });
 
-it('removes a usage, the final required usage, and compacts remaining order', function () {
+it('removes a usage locally, saves the draft, and preserves master assignments', function () {
     usageUiArrange();
     insertCalibrationSessionStandardAssignment(4, 11, 7, '1-2', 'L/s', 3);
     usageUiAdd(5)->assertHasNoErrors();
@@ -499,31 +500,22 @@ it('removes a usage, the final required usage, and compacts remaining order', fu
     $masterCount = DB::table('standard_master')->count();
     $assignmentCount = DB::table('instrument_type_standard_assignment')->count();
 
-    calibrationSessionPinningUiPage()
-        ->set('removingUsageId', 2)
-        ->call('removeStandardUsage')
-        ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+    $page = calibrationSessionPinningUiPage()
+        ->call('askToRemoveDraftStandard', 6)
+        ->call('removeDraftStandard', 6)
+        ->assertHasNoErrors();
 
-    expect(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('calibration_standard_usage_id')->all())->toBe([1, 3])
-        ->and(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('usage_order')->all())->toBe([1, 2])
-        ->and(usageUiRow(3)?->standard_id)->toBe(7)
+    expect(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([5, 6, 7])
+        ->and($page->get('draftStandardIds'))->toBe(['5', '7']);
+
+    $page->call('saveChanges')->assertHasNoErrors();
+
+    expect(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([5, 7])
         ->and(DB::table('standard_master')->count())->toBe($masterCount)
         ->and(DB::table('instrument_type_standard_assignment')->count())->toBe($assignmentCount);
 
-    calibrationSessionPinningUiPage()
-        ->set('removingUsageId', 1)
-        ->call('removeStandardUsage')
-        ->assertHasNoErrors();
-    calibrationSessionPinningUiPage()
-        ->set('removingUsageId', 3)
-        ->call('removeStandardUsage')
-        ->assertHasNoErrors();
-
-    expect(DB::table('calibration_standard_usage')->count())->toBe(0)
-        ->and(DB::table('calibration')->where('calibration_id', 5)->value('session_status'))->toBe(Calibration::STATUS_IN_PROGRESS)
-        ->and(DB::table('standard_master')->count())->toBe($masterCount)
-        ->and(DB::table('instrument_type_standard_assignment')->count())->toBe($assignmentCount);
+    expect(collect(calibrationSessionPinningUiPage()->instance()->displayedStandards())
+        ->pluck('standard_id')->all())->toBe([5, 7]);
 });
 
 it('protects standard usage belonging to another session', function () {
@@ -551,7 +543,7 @@ it('protects standard usage belonging to another session', function () {
     calibrationSessionPinningUiPage()
         ->set('removingUsageId', 90)
         ->call('removeStandardUsage')
-        ->assertHasErrors(['removeStandardUsage' => RecordCalibrationStandardUsageException::foreignSessionUsage()->getMessage()]);
+        ->assertHasErrors(['removeStandardUsage' => 'Use Save Changes to persist internal calibration updates.']);
 
     expect(usageUiRow(90)?->calibration_id)->toBe(41)
         ->and(DB::table('calibration_standard_usage')->where('calibration_id', 5)->count())->toBe(1);
@@ -637,12 +629,9 @@ it('fails closed when http standard usage cannot use a postgresql write connecti
         ]),
     ));
 
-    Livewire::test('pages::calibrations.show', [
+    expect(fn () => Livewire::test('pages::calibrations.show', [
         'calibration' => 5,
-    ])
-        ->set('draftStandardIds', ['5'])
-        ->call('saveStandards')
-        ->assertHasErrors(['saveStandards' => 'Recording this calibration session is not available in this environment.']);
+    ]))->toThrow(ViewException::class, 'Recording this calibration session is not available in this environment.');
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(0)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
@@ -672,12 +661,13 @@ it('keeps pinning, requirement resolution, and manual result entry available', f
     expect(usageUiRow(1)?->standard_id)->toBe(5);
 });
 
-it('preloads assigned standards on a new session without writing usage rows', function () {
+it('does not re-import assignments when a directly created record session is mounted', function () {
     usageUiArrange();
 
     $page = calibrationSessionPinningUiPage();
 
-    expect(collect($page->instance()->displayedStandards())->pluck('standard_id')->all())->toBe([5, 6])
+    expect(collect($page->instance()->displayedStandards())->pluck('standard_id')->all())->toBe([])
+        ->and($page->get('hasUnsavedChanges'))->toBeFalse()
         ->and(DB::table('calibration_standard_usage')->count())->toBe(0);
 });
 
@@ -686,7 +676,7 @@ it('saves preloaded assigned standards to the session', function () {
 
     usageUiSave([5, 6])
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([5, 6])
         ->and(usageUiRow(1)?->snapshot_instrument_name)->toBe('Pressure Gauge')
@@ -712,17 +702,22 @@ it('filters the add-standard catalog by name, code, or serial number', function 
     expect(collect($page->instance()->searchableStandards())->pluck('standard_id')->all())->toBe([7]);
 });
 
-it('adds selected master standards and saves them immediately', function () {
+it('adds selected master standards locally and persists them through Save Changes', function () {
     usageUiArrange();
 
-    calibrationSessionPinningUiPage()
+    $page = calibrationSessionPinningUiPage()
         ->call('openAddStandardModal')
         ->set('modalStandardIds', ['7'])
         ->call('addSelectedStandards')
-        ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertHasNoErrors();
 
-    expect(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([5, 6, 7])
+    expect(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([]);
+
+    $page->call('saveChanges')
+        ->assertHasNoErrors()
+        ->assertDispatched('instruments-desk-calibration-saved');
+
+    expect(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([7])
         ->and(DB::table('instrument_type_standard_assignment')->where('standard_id', 7)->count())->toBe(0);
 });
 
@@ -735,7 +730,7 @@ it('ignores duplicate draft selections when saving', function () {
         ->and(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([5, 6]);
 });
 
-it('removes a standard from the current session immediately', function () {
+it('removes a standard from pending state without persisting immediately', function () {
     usageUiArrange();
     usageUiSave([5, 6])->assertHasNoErrors();
     $masterCount = DB::table('standard_master')->count();
@@ -747,9 +742,9 @@ it('removes a standard from the current session immediately', function () {
         ->call('removeDraftStandard', 5)
         ->assertHasNoErrors()
         ->assertDontSee('Pressure Gauge')
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDontSee('Use Save Changes to persist internal calibration updates.');
 
-    expect(DB::table('calibration_standard_usage')->pluck('standard_id')->all())->toBe([6])
+    expect(DB::table('calibration_standard_usage')->pluck('standard_id')->all())->toBe([5, 6])
         ->and(DB::table('standard_master')->count())->toBe($masterCount)
         ->and(DB::table('instrument_type_standard_assignment')->count())->toBe($assignmentCount);
 });
@@ -774,7 +769,7 @@ it('rejects saveStandards on a completed session', function () {
     ]);
 
     usageUiSave([6])
-        ->assertHasErrors(['saveStandards' => RecordCalibrationStandardUsageException::invalidCalibrationStatus()->getMessage()]);
+        ->assertHasErrors(['saveChanges' => SaveCalibrationSessionChangesException::invalidSession()->getMessage()]);
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(1)
         ->and(usageUiRow(1)?->standard_id)->toBe(5);

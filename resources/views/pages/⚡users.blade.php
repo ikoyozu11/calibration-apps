@@ -353,14 +353,14 @@ new class extends Component
 };
 ?>
 
-<div class="px-4 py-8 sm:px-6 lg:px-10" data-component-id="{{ $this->getId() }}">
+<div data-users-page class="px-4 py-8 sm:px-6 lg:px-10" data-component-id="{{ $this->getId() }}">
     @php
         $userStatistics = $this->userStatistics();
     @endphp
 
     <div class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
-        <section class="overflow-hidden rounded-2xl bg-gradient-to-br from-[#14263F] via-[#1D4E73] to-[#365F83] p-4 text-white shadow-[0_22px_44px_-28px_rgb(20_38_63/0.8)] sm:p-6" aria-labelledby="user-management-heading">
-            <header>
+        <section data-users-hero class="overflow-hidden rounded-2xl bg-gradient-to-br from-[#14263F] via-[#1D4E73] to-[#365F83] p-4 text-white shadow-[0_22px_44px_-28px_rgb(20_38_63/0.8)] sm:p-6" aria-labelledby="user-management-heading">
+            <header data-users-header>
                 <h1 id="user-management-heading" class="text-2xl font-semibold tracking-tight text-white">User Management</h1>
                 <p class="mt-1 text-sm text-blue-100/75">Manage application users and access.</p>
             </header>
@@ -373,7 +373,7 @@ new class extends Component
                     ['label' => 'Active', 'value' => $userStatistics['active']],
                     ['label' => 'Inactive', 'value' => $userStatistics['inactive']],
                 ] as $metric)
-                    <article class="relative flex min-w-0 flex-col items-center gap-1 px-2 py-1 text-center sm:gap-2 sm:px-4">
+                    <article data-users-stat class="relative flex min-w-0 flex-col items-center gap-1 px-2 py-1 text-center sm:gap-2 sm:px-4">
                         @if ($loop->index > 0)
                             <span class="pointer-events-none absolute left-0 top-1/2 hidden h-10 w-px -translate-y-1/2 bg-white/15 md:block" aria-hidden="true"></span>
                         @endif
@@ -384,13 +384,13 @@ new class extends Component
                             <span class="size-2 shrink-0 rounded-full bg-white/15" aria-hidden="true"></span>
                             <p class="text-[10px] font-medium leading-tight text-blue-50/80 sm:text-sm">{{ $metric['label'] }}</p>
                         </div>
-                        <p class="text-2xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl">{{ $metric['value'] }}</p>
+                        <p class="text-2xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl" data-users-counter="{{ $metric['value'] }}">{{ $metric['value'] }}</p>
                     </article>
                 @endforeach
             </section>
         </section>
 
-        <section class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="user-management-table-heading">
+        <section data-users-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="user-management-table-heading">
             <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <h2 id="user-management-table-heading" class="text-base font-semibold tracking-tight text-navy">User Directory</h2>
                 <button type="button" wire:click="openCreate" class="ui-button-management-primary">
@@ -497,10 +497,12 @@ new class extends Component
         </section>
     </div>
 
-    @if ($formOpen)
         <div
-            class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-navy/40 px-4 py-8 sm:items-center"
+            @class([
+                'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 motion-reduce:transition-none sm:items-center',
+            ])
             x-data="{
+                formOpen: $wire.entangle('formOpen'),
                 passwordVisible: false,
                 passwordConfirmationVisible: false,
                 resetPasswordVisible: false,
@@ -543,18 +545,41 @@ new class extends Component
                     this.validatePasswordConfirmation(value, $wire.password ?? '');
                 }
             }"
+            x-cloak
+            x-show="formOpen"
+            x-transition:enter="transition ease-out duration-200"
+            x-transition:enter-start="opacity-0"
+            x-transition:enter-end="opacity-100"
+            x-transition:leave="transition ease-in duration-[160ms]"
+            x-transition:leave-start="opacity-100"
+            x-transition:leave-end="opacity-0"
             role="presentation"
         >
-            <section class="w-full max-w-xl overflow-hidden rounded-2xl border border-brand/15 bg-brand-soft shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="user-form-heading">
-                <x-modal-header :icon="$resettingUserId !== null ? 'key' : ($editingUserId !== null ? 'user-edit' : 'user-plus')">
+            <section @class([
+                'w-full overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-24px_rgb(15_23_42/0.42)] motion-reduce:transition-none',
+                'max-w-[560px]' => $editingUserId === null && $resettingUserId === null,
+                'max-w-xl' => $editingUserId !== null || $resettingUserId !== null,
+            ])
+                x-show="formOpen"
+                x-transition:enter="transition ease-out duration-[220ms]"
+                x-transition:enter-start="translate-y-2 opacity-0"
+                x-transition:enter-end="translate-y-0 opacity-100"
+                x-transition:leave="transition ease-in duration-[160ms]"
+                x-transition:leave-start="translate-y-0 opacity-100"
+                x-transition:leave-end="translate-y-2 opacity-0"
+                role="dialog" aria-modal="true" aria-labelledby="user-form-heading">
+                <x-modal-header :icon="$resettingUserId !== null ? 'key' : ($editingUserId !== null ? 'user-edit' : 'user-plus')" variant="light">
                     <x-slot:title>
-                        <h2 id="user-form-heading" class="text-base font-semibold tracking-tight text-white">{{ $resettingUserId !== null ? 'Reset Password' : ($editingUserId !== null ? 'Edit User' : 'Add User') }}</h2>
+                        <h2 id="user-form-heading" class="text-base font-semibold tracking-tight text-navy">{{ $resettingUserId !== null ? 'Reset Password' : ($editingUserId !== null ? 'Edit User' : 'Add User') }}</h2>
                     </x-slot:title>
                     <x-slot:subtitle>
-                        <p class="mt-1 text-sm text-white/80">{{ $resettingUserId !== null ? 'Set a new password for '. $this->resettingUserName().'.' : 'Keep identity and access records synchronized.' }}</p>
+                        <p class="mt-1 text-sm text-muted">{{ $resettingUserId !== null ? 'Set a new password for '. $this->resettingUserName().'.' : 'Keep identity and access records synchronized.' }}</p>
                     </x-slot:subtitle>
                     <x-slot:close>
-                        <button type="button" wire:click="closeForms" class="shrink-0 rounded-lg px-3 py-2 text-xl leading-none text-white/80 transition hover:bg-white/15 hover:text-white" aria-label="Close">&times;</button>
+                        <button type="button" wire:click="closeForms" @class([
+                            'grid size-9 shrink-0 place-items-center rounded-lg text-xl leading-none transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-reduce:transition-none',
+                            'text-muted hover:bg-slate-100 hover:text-navy',
+                        ]) aria-label="Close">&times;</button>
                     </x-slot:close>
                 </x-modal-header>
 
@@ -588,7 +613,7 @@ new class extends Component
                             </div>
                             <p x-show="passwordConfirmationClientError && (passwordConfirmationTouched || passwordAttempted)" x-text="passwordConfirmationClientError" class="ui-error" x-cloak></p>
                         </div>
-                        <div class="flex justify-end gap-3"><button type="button" wire:click="closeForms" class="ui-button-secondary">Cancel</button><button type="submit" class="ui-button-primary">Reset Password</button></div>
+                        <div class="-mx-5 -mb-5 flex justify-end gap-3 border-t border-line/80 bg-white px-5 py-4"><button type="button" wire:click="closeForms" class="ui-button-secondary">Cancel</button><button type="submit" class="ui-button-primary">Reset Password</button></div>
                     </form>
                 @else
                     <form wire:submit="saveUser" x-on:submit="validatePasswordFields()" class="space-y-4 px-5 py-5">
@@ -619,10 +644,12 @@ new class extends Component
                                 </div>
                             </div>
                         @endif
-                        <div class="flex justify-end gap-3"><button type="button" wire:click="closeForms" class="ui-button-secondary">Cancel</button><button type="submit" class="ui-button-primary">Save User</button></div>
+                        <div @class([
+                            'flex justify-end gap-3',
+                            'border-t border-line/80 bg-white px-5 py-4 -mx-5 -mb-5',
+                        ])><button type="button" wire:click="closeForms" class="ui-button-secondary">Cancel</button><button type="submit" @class(['ui-button-export' => $editingUserId === null && $resettingUserId === null, 'ui-button-primary' => $editingUserId !== null])>Save User</button></div>
                     </form>
                 @endif
             </section>
         </div>
-    @endif
 </div>

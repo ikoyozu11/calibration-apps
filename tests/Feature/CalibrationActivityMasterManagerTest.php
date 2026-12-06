@@ -65,6 +65,22 @@ it('creates and edits an activity from the master page', function () {
         ->assertSee('Leakage Test');
 });
 
+it('renders the edit activity modal with the accepted pure light presentation', function () {
+    createInstrumentDetailTestTables();
+    insertCalibrationActivityMaster(1, 'ACT-0001', 'Verification');
+
+    Livewire::test('pages::activities')
+        ->call('startEditing', 1)
+        ->assertSee('data-activity-master-modal', false)
+        ->assertSee('bg-white', false)
+        ->assertSee('text-navy', false)
+        ->assertSee('text-muted', false)
+        ->assertSee('Cancel', false)
+        ->assertSee('Save Changes', false)
+        ->assertDontSee('bg-navy/40', false)
+        ->assertDontSee('border-brand/15 bg-brand-soft shadow-2xl', false);
+});
+
 it('requires an activity name on the master page', function () {
     createInstrumentDetailTestTables();
 

@@ -14,6 +14,7 @@ use App\TestColumns\ColumnFormula;
 use App\TestColumns\DurationValue;
 use App\TestColumns\NumericDisplay;
 use App\TestColumns\TestTableSnapshotBuilder;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
@@ -486,7 +487,9 @@ final class CalibrationSessionDetailPresenter
     public static function formatTimestamp(mixed $value): string
     {
         if ($value instanceof \DateTimeInterface) {
-            return $value->format('Y-m-d H:i');
+            return CarbonImmutable::instance($value)
+                ->setTimezone(new \DateTimeZone((string) config('calibration.timezone', 'Asia/Jakarta')))
+                ->format('d M Y, H:i T');
         }
 
         return self::display($value);
@@ -669,6 +672,7 @@ final class CalibrationSessionDetailPresenter
             'columns' => array_map(fn (array $column): array => [
                 'key' => (string) $column['column_key'],
                 'label' => (string) $column['column_label'],
+                'unit' => filled($column['unit'] ?? null) ? (string) $column['unit'] : '',
             ], $columns),
             'rows' => array_map(fn (array $row): array => self::presentRow($row, $columns, $cellsByPoint), $rows),
         ];
