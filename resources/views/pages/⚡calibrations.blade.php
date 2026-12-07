@@ -551,7 +551,7 @@ new class extends Component
 
             <section data-calibrations-stats aria-label="Calibration statistics" class="mt-4 grid grid-cols-2 gap-y-4 sm:gap-y-5 xl:grid-cols-5 xl:gap-y-0">
                 @foreach ($calibrationMetrics as $metric)
-                    <article data-calibrations-stat data-calibrations-stat-index="{{ $loop->index }}" class="relative flex min-w-0 flex-col items-center gap-1 px-2 py-1 text-center sm:gap-2 sm:px-4 xl:px-6 xl:first:pl-0 xl:last:pr-0">
+                    <article data-calibrations-stat data-calibrations-stat-index="{{ $loop->index }}" class="relative flex min-w-0 flex-col items-center gap-2 px-2 py-1 text-center sm:px-4 xl:px-6 xl:first:pl-0 xl:last:pr-0">
                         @if ($loop->index > 0)
                             <span class="pointer-events-none absolute left-0 top-1/2 hidden h-10 w-px -translate-y-1/2 bg-white/15 xl:block" aria-hidden="true"></span>
                         @endif
@@ -560,9 +560,9 @@ new class extends Component
                         @endif
                         <div class="flex items-center gap-2">
                             <span class="size-2 shrink-0 rounded-full {{ $metric['iconSurface'] }}" aria-hidden="true"></span>
-                            <p class="text-[10px] font-medium leading-tight text-blue-50/80 sm:text-sm">{{ $metric['label'] }}</p>
+                            <p class="text-sm font-medium leading-tight text-blue-50/80">{{ $metric['label'] }}</p>
                         </div>
-                        <p class="text-2xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl" data-calibration-counter="{{ $metric['value'] }}">{{ $metric['value'] }}</p>
+                        <p class="text-3xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl" data-calibration-counter="{{ $metric['value'] }}">{{ $metric['value'] }}</p>
                     </article>
                 @endforeach
             </section>
@@ -625,8 +625,8 @@ new class extends Component
                     <h2 id="session-history-heading" class="text-base font-semibold tracking-tight text-navy">Session History</h2>
                 </div>
 
-                <div class="grid gap-3 border-b border-line/80 bg-white px-5 py-4 sm:grid-cols-2 lg:grid-cols-[10rem_10rem_1fr_6rem]">
-                    <label class="text-sm font-medium text-navy">
+                <div class="grid grid-cols-2 gap-3 border-b border-line/80 bg-white px-5 py-4 lg:grid-cols-[10rem_10rem_1fr_6rem]">
+                    <label class="table-control-label order-2 sm:order-none">
                         Calibration Year
                         <select id="session-history-year" wire:model.live="year" class="ui-input mt-1 w-full">
                             @foreach ($this->years as $yearOption)
@@ -634,7 +634,7 @@ new class extends Component
                             @endforeach
                         </select>
                     </label>
-                    <label class="text-sm font-medium text-navy">
+                    <label class="table-control-label order-3 sm:order-none">
                         Status
                         <select id="session-history-status" wire:model.live="sessionStatus" class="ui-input mt-1 w-full">
                             <option value="{{ CalibrationSessionHistory::STATUS_ALL }}">All</option>
@@ -643,7 +643,7 @@ new class extends Component
                             <option value="{{ Calibration::STATUS_CANCELLED }}">Cancelled</option>
                         </select>
                     </label>
-                    <label class="text-sm font-medium text-navy">
+                    <label class="table-control-label order-1 col-span-2 sm:col-span-1 sm:order-none">
                         Search
                         <input
                             id="session-history-search"
@@ -653,7 +653,7 @@ new class extends Component
                             class="ui-input mt-1 w-full"
                         >
                     </label>
-                    <label class="text-sm font-medium text-navy">
+                    <label class="table-control-label order-4 col-span-2 sm:col-span-1 sm:order-none">
                         Per page
                         <select id="session-history-page-size" wire:model.live="perPage" class="ui-input mt-1 w-full">
                             <option value="10">10</option>
@@ -718,7 +718,8 @@ new class extends Component
             </section>
         @else
             <section data-calibrations-content class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="calibrations-heading">
-                <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+                <div data-calibrations-worklist-controls>
+                <div data-calibrations-worklist-header class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                         <h2 id="calibrations-heading" class="text-base font-semibold tracking-tight text-navy">Calibration Worklist</h2>
                         <dl data-calibrations-worklist-summary class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-navy/70">
@@ -732,11 +733,16 @@ new class extends Component
                             </div>
                         </dl>
                     </div>
-                    <button type="button" wire:click="clearWorklistFilters" class="ui-button-secondary">Clear Filters</button>
+                    <button type="button" wire:click="clearWorklistFilters" class="ui-button-outline table-control-action gap-1.5 whitespace-nowrap px-3 py-2 text-xs sm:px-4 sm:text-sm">
+                        <svg aria-hidden="true" class="h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3.5 5.25h8.25M3.5 10h5.5M3.5 14.75h3.25M14.25 11.5l3 3m0-3-3 3M12.5 5.25h4" />
+                        </svg>
+                        Clear Filters
+                    </button>
                 </div>
 
-                <div class="grid gap-3 border-b border-line/80 bg-white px-5 py-4 sm:grid-cols-2 lg:grid-cols-[10rem_1fr_2fr_6rem]">
-                    <label class="text-sm font-medium text-navy">
+                <div class="grid grid-cols-2 gap-3 border-b border-line/80 bg-white px-5 py-4 lg:grid-cols-[10rem_1fr_2fr_6rem]">
+                    <label class="table-control-label order-2 sm:order-none">
                         Calibration Year
                         <select id="calibration-year" wire:model.live="worklistYear" class="ui-input mt-1 w-full">
                             @foreach ($this->years as $yearOption)
@@ -744,7 +750,7 @@ new class extends Component
                             @endforeach
                         </select>
                     </label>
-                    <label class="text-sm font-medium text-navy">
+                    <label class="table-control-label order-3 sm:order-none">
                         Location
                         <select id="calibration-location" wire:model.live="worklistLocation" class="ui-input mt-1 w-full">
                             <option value="">All Locations</option>
@@ -753,7 +759,7 @@ new class extends Component
                             @endforeach
                         </select>
                     </label>
-                    <label class="text-sm font-medium text-navy">
+                    <label class="table-control-label order-1 col-span-2 sm:col-span-1 sm:order-none">
                         Search
                         <input
                             id="calibration-search"
@@ -763,7 +769,7 @@ new class extends Component
                             class="ui-input mt-1 w-full"
                         >
                     </label>
-                    <label class="text-sm font-medium text-navy">
+                    <label class="table-control-label order-4 col-span-2 sm:col-span-1 sm:order-none">
                         Per page
                         <select id="calibration-page-size" wire:model.live="worklistPerPage" class="ui-input mt-1 w-full">
                             <option value="10">10</option>
@@ -771,6 +777,7 @@ new class extends Component
                             <option value="50">50</option>
                         </select>
                     </label>
+                </div>
                 </div>
 
                 @if ($this->rows->isEmpty())

@@ -42,8 +42,15 @@ it('denies guest livewire access to write-capable pages', function () {
 it('shows a password visibility toggle and omits remember me', function () {
     $this->get(route('login'))
         ->assertSuccessful()
+        ->assertSee('<meta property="og:title" content="Instruments Desk">', false)
+        ->assertSee('<meta property="og:description" content="Calibration Management System">', false)
+        ->assertSee('<meta property="og:type" content="website">', false)
+        ->assertSee('<meta property="og:image:type" content="image/png">', false)
+        ->assertSee('<meta property="og:image:width" content="1200">', false)
+        ->assertSee('<meta property="og:image:height" content="630">', false)
         ->assertSee('Email or username')
         ->assertSee('id="password-visibility"', false)
+        ->assertDontSee('autofocus')
         ->assertDontSee('Remember me')
         ->assertDontSee('name="remember"', false);
 });

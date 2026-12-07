@@ -173,6 +173,17 @@ it('prevents Viewer from changing instrument status', function () {
     expect(DB::table('instrument')->where('instrument_id', 3)->value('is_active'))->toBe(1);
 });
 
+it('hydrates the identity modal status baseline from the persisted instrument', function () {
+    createInstrumentDetailTestTables();
+    insertInstrumentDetailSubject();
+    DB::table('instrument')->where('instrument_id', 3)->update(['is_active' => false]);
+
+    Livewire::test('pages::instruments.show', ['instrument' => 3, 'instrumentType' => 31])
+        ->call('startEditingIdentity')
+        ->assertSet('editIsActive', false)
+        ->assertSee('data-identity-field data-initial-value="0"', false);
+});
+
 it('opens the first instrument type from the instrument address', function () {
     createInstrumentDetailTestTables();
 

@@ -110,8 +110,17 @@ new class extends Component
 
     public function closeForms(): void
     {
-        $this->resetForm();
         $this->formOpen = false;
+        $this->resetValidation();
+    }
+
+    public function finalizeClosedForm(): void
+    {
+        if ($this->formOpen) {
+            return;
+        }
+
+        $this->resetForm();
         $this->resetValidation();
     }
 
@@ -373,38 +382,38 @@ new class extends Component
                     ['label' => 'Active', 'value' => $userStatistics['active']],
                     ['label' => 'Inactive', 'value' => $userStatistics['inactive']],
                 ] as $metric)
-                    <article data-users-stat class="relative flex min-w-0 flex-col items-center gap-1 px-2 py-1 text-center sm:gap-2 sm:px-4">
+                    <article data-users-stat class="relative flex min-w-0 flex-col items-center gap-2 px-2 py-1 text-center sm:px-4">
                         @if ($loop->index > 0)
                             <span class="pointer-events-none absolute left-0 top-1/2 hidden h-10 w-px -translate-y-1/2 bg-white/15 md:block" aria-hidden="true"></span>
                         @endif
-                        @if ($loop->index === 2)
+                        @if ($loop->index % 2 === 1)
                             <span class="pointer-events-none absolute left-0 top-0 h-full w-px bg-white/15 md:hidden" aria-hidden="true"></span>
                         @endif
                         <div class="flex items-center gap-2">
                             <span class="size-2 shrink-0 rounded-full bg-white/15" aria-hidden="true"></span>
-                            <p class="text-[10px] font-medium leading-tight text-blue-50/80 sm:text-sm">{{ $metric['label'] }}</p>
+                            <p class="text-sm font-medium leading-tight text-blue-50/80">{{ $metric['label'] }}</p>
                         </div>
-                        <p class="text-2xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl" data-users-counter="{{ $metric['value'] }}">{{ $metric['value'] }}</p>
+                        <p class="text-3xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl" data-users-counter="{{ $metric['value'] }}">{{ $metric['value'] }}</p>
                     </article>
                 @endforeach
             </section>
         </section>
 
         <section data-users-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="user-management-table-heading">
-            <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <h2 id="user-management-table-heading" class="text-base font-semibold tracking-tight text-navy">User Directory</h2>
-                <button type="button" wire:click="openCreate" class="ui-button-management-primary">
-                    <span class="text-lg leading-none" aria-hidden="true">+</span>
-                    Add User
-                </button>
-            </div>
-
-            <div class="grid gap-3 border-b border-line/80 bg-white px-5 py-4 sm:grid-cols-3">
-                <label class="text-sm font-medium text-navy sm:col-span-1">
+            <div data-user-directory-controls>
+                <div class="flex flex-col items-start justify-between gap-3 border-b border-line/80 bg-white px-5 py-4 md:flex-row md:items-center">
+                    <h2 id="user-management-table-heading" class="min-w-0 flex-1 text-left text-base font-semibold tracking-tight text-navy">User Directory</h2>
+                    <button type="button" wire:click="openCreate" class="ui-button-management-primary table-control-action w-full sm:w-auto">
+                        <span class="text-lg leading-none" aria-hidden="true">+</span>
+                        Add User
+                    </button>
+                </div>
+                <div class="grid grid-cols-2 gap-3 border-b border-line/80 bg-white px-5 py-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                <label class="table-control-label table-control-search col-span-2 sm:col-span-1">
                     Search
                     <input wire:model.live.debounce.300ms="search" type="search" class="ui-input mt-1 w-full" placeholder="Name, username, or email">
                 </label>
-                <label class="text-sm font-medium text-navy">
+                <label class="table-control-label table-control-role">
                     Role
                     <select wire:model.live="roleFilter" class="ui-input mt-1 w-full">
                         <option value="">All roles</option>
@@ -413,7 +422,7 @@ new class extends Component
                         @endforeach
                     </select>
                 </label>
-                <label class="text-sm font-medium text-navy">
+                <label class="table-control-label table-control-status">
                     Status
                     <select wire:model.live="statusFilter" class="ui-input mt-1 w-full">
                         <option value="">All statuses</option>
@@ -421,6 +430,7 @@ new class extends Component
                         <option value="inactive">Inactive</option>
                     </select>
                 </label>
+            </div>
             </div>
 
             <div class="overflow-x-auto">
@@ -498,11 +508,15 @@ new class extends Component
     </div>
 
         <div
+            data-user-form-modal
             @class([
                 'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 px-4 py-8 motion-reduce:transition-none sm:items-center',
             ])
             x-data="{
                 formOpen: $wire.entangle('formOpen'),
+                editingUserId: $wire.entangle('editingUserId'),
+                resettingUserId: $wire.entangle('resettingUserId'),
+                closeCleanupRequested: false,
                 passwordVisible: false,
                 passwordConfirmationVisible: false,
                 resetPasswordVisible: false,
@@ -543,7 +557,40 @@ new class extends Component
                 passwordConfirmationInput(value) {
                     this.passwordConfirmationTouched = true;
                     this.validatePasswordConfirmation(value, $wire.password ?? '');
-                }
+                },
+                resetPasswordClientState() {
+                    this.passwordVisible = false;
+                    this.passwordConfirmationVisible = false;
+                    this.resetPasswordVisible = false;
+                    this.resetPasswordConfirmationVisible = false;
+                    this.passwordTouched = false;
+                    this.passwordConfirmationTouched = false;
+                    this.passwordAttempted = false;
+                    this.passwordClientError = '';
+                    this.passwordConfirmationClientError = '';
+                },
+                requestCloseUserForm() {
+                    const componentId = $root.closest('[data-users-page]')?.dataset.componentId;
+
+                    if (!componentId) {
+                        return;
+                    }
+
+                    window.instrumentsDeskNotifications.userFormDiscardConfirmation({
+                        componentId,
+                        mode: this.resettingUserId !== null
+                            ? 'reset'
+                            : (this.editingUserId !== null ? 'edit' : 'create'),
+                    });
+                },
+                finalizeClosedForm() {
+                    if (this.formOpen || this.closeCleanupRequested) {
+                        return;
+                    }
+
+                    this.closeCleanupRequested = true;
+                    $wire.call('finalizeClosedForm');
+                },
             }"
             x-cloak
             x-show="formOpen"
@@ -553,12 +600,25 @@ new class extends Component
             x-transition:leave="transition ease-in duration-[160ms]"
             x-transition:leave-start="opacity-100"
             x-transition:leave-end="opacity-0"
+            x-on:transitionend.self="if (! formOpen && $event.propertyName === 'opacity') finalizeClosedForm()"
+            x-on:transitioncancel.self="if (! formOpen) finalizeClosedForm()"
+            x-init="
+                $watch('formOpen', (open) => {
+                    if (open) {
+                        closeCleanupRequested = false;
+                        resetPasswordClientState();
+                    } else if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                        $nextTick(() => finalizeClosedForm());
+                    }
+                });
+                $watch('editingUserId', () => formOpen && resetPasswordClientState());
+                $watch('resettingUserId', () => formOpen && resetPasswordClientState());
+            "
             role="presentation"
         >
             <section @class([
                 'w-full overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_20px_50px_-24px_rgb(15_23_42/0.42)] motion-reduce:transition-none',
-                'max-w-[560px]' => $editingUserId === null && $resettingUserId === null,
-                'max-w-xl' => $editingUserId !== null || $resettingUserId !== null,
+                'max-w-[560px]',
             ])
                 x-show="formOpen"
                 x-transition:enter="transition ease-out duration-[220ms]"
@@ -576,7 +636,7 @@ new class extends Component
                         <p class="mt-1 text-sm text-muted">{{ $resettingUserId !== null ? 'Set a new password for '. $this->resettingUserName().'.' : 'Keep identity and access records synchronized.' }}</p>
                     </x-slot:subtitle>
                     <x-slot:close>
-                        <button type="button" wire:click="closeForms" @class([
+                        <button type="button" x-on:click="requestCloseUserForm()" @class([
                             'grid size-9 shrink-0 place-items-center rounded-lg text-xl leading-none transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand motion-reduce:transition-none',
                             'text-muted hover:bg-slate-100 hover:text-navy',
                         ]) aria-label="Close">&times;</button>
@@ -592,7 +652,7 @@ new class extends Component
                         <div>
                             <label for="reset-password" class="ui-label">New Password</label>
                             <div class="relative mt-1">
-                                <input id="reset-password" wire:model="password" x-on:input="passwordInput($event.target.value)" x-bind:type="resetPasswordVisible ? 'text' : 'password'" x-bind:class="passwordClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
+                                <input id="reset-password" data-user-form-field data-initial-value="" wire:model="password" x-on:input="passwordInput($event.target.value)" x-bind:type="resetPasswordVisible ? 'text' : 'password'" x-bind:class="passwordClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
                                 <button type="button" class="absolute inset-y-0 right-0 grid w-11 place-items-center text-navy/70 transition hover:text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand" x-on:click="resetPasswordVisible = ! resetPasswordVisible" x-bind:aria-label="resetPasswordVisible ? 'Hide password' : 'Show password'">
                                     <svg x-show="! resetPasswordVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12s3.5-6 9.75-6 9.75 6 9.75 6-3.5 6-9.75 6-9.75-6-9.75-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>
                                     <svg x-show="resetPasswordVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m3 3 18 18M10.58 10.58a2 2 0 0 0 2.83 2.83M9.88 5.09A10.9 10.9 0 0 1 12 4.75c6.25 0 9.75 7.25 9.75 7.25a17.6 17.6 0 0 1-3.02 3.95M6.23 6.23C3.75 8 2.25 12 2.25 12s3.5 7.25 9.75 7.25a10.8 10.8 0 0 0 4.36-.93" /></svg>
@@ -605,7 +665,7 @@ new class extends Component
                         <div>
                             <label for="reset-password-confirmation" class="ui-label">Confirm New Password</label>
                             <div class="relative mt-1">
-                                <input id="reset-password-confirmation" wire:model="password_confirmation" x-on:input="passwordConfirmationInput($event.target.value)" x-bind:type="resetPasswordConfirmationVisible ? 'text' : 'password'" x-bind:class="passwordConfirmationClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
+                                <input id="reset-password-confirmation" data-user-form-field data-initial-value="" wire:model="password_confirmation" x-on:input="passwordConfirmationInput($event.target.value)" x-bind:type="resetPasswordConfirmationVisible ? 'text' : 'password'" x-bind:class="passwordConfirmationClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
                                 <button type="button" class="absolute inset-y-0 right-0 grid w-11 place-items-center text-navy/70 transition hover:text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand" x-on:click="resetPasswordConfirmationVisible = ! resetPasswordConfirmationVisible" x-bind:aria-label="resetPasswordConfirmationVisible ? 'Hide password' : 'Show password'">
                                     <svg x-show="! resetPasswordConfirmationVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12s3.5-6 9.75-6 9.75 6 9.75 6-3.5 6-9.75 6-9.75-6-9.75-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>
                                     <svg x-show="resetPasswordConfirmationVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m3 3 18 18M10.58 10.58a2 2 0 0 0 2.83 2.83M9.88 5.09A10.9 10.9 0 0 1 12 4.75c6.25 0 9.75 7.25 9.75 7.25a17.6 17.6 0 0 1-3.02 3.95M6.23 6.23C3.75 8 2.25 12 2.25 12s3.5 7.25 9.75 7.25a10.8 10.8 0 0 0 4.36-.93" /></svg>
@@ -613,22 +673,22 @@ new class extends Component
                             </div>
                             <p x-show="passwordConfirmationClientError && (passwordConfirmationTouched || passwordAttempted)" x-text="passwordConfirmationClientError" class="ui-error" x-cloak></p>
                         </div>
-                        <div class="-mx-5 -mb-5 flex justify-end gap-3 border-t border-line/80 bg-white px-5 py-4"><button type="button" wire:click="closeForms" class="ui-button-secondary">Cancel</button><button type="submit" class="ui-button-primary">Reset Password</button></div>
+                        <div class="-mx-5 -mb-5 flex justify-end gap-3 border-t border-line/80 bg-white px-5 py-4"><button type="button" x-on:click="requestCloseUserForm()" class="ui-button-secondary">Cancel</button><button type="submit" class="ui-button-export">Reset Password</button></div>
                     </form>
                 @else
-                    <form wire:submit="saveUser" x-on:submit="validatePasswordFields()" class="space-y-4 px-5 py-5">
+                    <form wire:submit="saveUser" @if ($editingUserId === null) x-on:submit="validatePasswordFields()" @endif class="space-y-4 px-5 py-5">
                         <div class="grid gap-4 sm:grid-cols-2">
-                            <label class="ui-label">Full Name<input wire:model="name" type="text" class="ui-input mt-1" autocomplete="name"></label>
-                            <label class="ui-label">Username<input wire:model="username" type="text" class="ui-input mt-1" autocomplete="username"></label>
+                            <label class="ui-label">Full Name<input data-user-form-field data-initial-value="{{ $this->name }}" wire:model="name" type="text" class="ui-input mt-1" autocomplete="name"></label>
+                            <label class="ui-label">Username<input data-user-form-field data-initial-value="{{ $this->username }}" wire:model="username" type="text" class="ui-input mt-1" autocomplete="username"></label>
                         </div>
-                        <label class="ui-label">Email<input wire:model="email" type="email" class="ui-input mt-1" autocomplete="email"></label>
-                        <label class="ui-label">Application Role<select wire:model="role" class="ui-input mt-1">@foreach ($this->roleOptions() as $roleOption)<option value="{{ $roleOption }}">{{ $roleOption }}</option>@endforeach</select></label>
+                        <label class="ui-label">Email<input data-user-form-field data-initial-value="{{ $this->email }}" wire:model="email" type="email" class="ui-input mt-1" autocomplete="email"></label>
+                        <label class="ui-label">Application Role<select data-user-form-field data-initial-value="{{ $this->role }}" wire:model="role" class="ui-input mt-1">@foreach ($this->roleOptions() as $roleOption)<option value="{{ $roleOption }}">{{ $roleOption }}</option>@endforeach</select></label>
                         @if ($editingUserId === null)
                             <div class="grid gap-4 sm:grid-cols-2">
                                 <div>
                                     <label for="user-password" class="ui-label">Password</label>
                                     <div class="relative mt-1">
-                                        <input id="user-password" wire:model="password" x-on:input="passwordInput($event.target.value)" x-bind:type="passwordVisible ? 'text' : 'password'" x-bind:class="passwordClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
+                                        <input id="user-password" data-user-form-field data-initial-value="" wire:model="password" x-on:input="passwordInput($event.target.value)" x-bind:type="passwordVisible ? 'text' : 'password'" x-bind:class="passwordClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
                                         <button type="button" class="absolute inset-y-0 right-0 grid w-11 place-items-center text-navy/70 transition hover:text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand" x-on:click="passwordVisible = ! passwordVisible" x-bind:aria-label="passwordVisible ? 'Hide password' : 'Show password'"><svg x-show="! passwordVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12s3.5-6 9.75-6 9.75 6 9.75 6-3.5 6-9.75 6-9.75-6-9.75-6Z" /><circle cx="12" cy="12" r="2.5" /></svg><svg x-show="passwordVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m3 3 18 18M10.58 10.58a2 2 0 0 0 2.83 2.83M9.88 5.09A10.9 10.9 0 0 1 12 4.75c6.25 0 9.75 7.25 9.75 7.25a17.6 17.6 0 0 1-3.02 3.95M6.23 6.23C3.75 8 2.25 12 2.25 12s3.5 7.25 9.75 7.25a10.8 10.8 0 0 0 4.36-.93" /></svg></button>
                                     </div>
                                     <p class="mt-1 text-xs text-muted">Password must be at least 8 characters and contain both letters and numbers.</p>
@@ -637,7 +697,7 @@ new class extends Component
                                 <div>
                                     <label for="user-password-confirmation" class="ui-label">Confirm Password</label>
                                     <div class="relative mt-1">
-                                        <input id="user-password-confirmation" wire:model="password_confirmation" x-on:input="passwordConfirmationInput($event.target.value)" x-bind:type="passwordConfirmationVisible ? 'text' : 'password'" x-bind:class="passwordConfirmationClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
+                                        <input id="user-password-confirmation" data-user-form-field data-initial-value="" wire:model="password_confirmation" x-on:input="passwordConfirmationInput($event.target.value)" x-bind:type="passwordConfirmationVisible ? 'text' : 'password'" x-bind:class="passwordConfirmationClientError ? 'border-red-500 ring-1 ring-red-500' : ''" class="ui-input pr-11" autocomplete="new-password">
                                         <button type="button" class="absolute inset-y-0 right-0 grid w-11 place-items-center text-navy/70 transition hover:text-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand" x-on:click="passwordConfirmationVisible = ! passwordConfirmationVisible" x-bind:aria-label="passwordConfirmationVisible ? 'Hide password' : 'Show password'"><svg x-show="! passwordConfirmationVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12s3.5-6 9.75-6 9.75 6 9.75 6-3.5 6-9.75 6-9.75-6-9.75-6Z" /><circle cx="12" cy="12" r="2.5" /></svg><svg x-show="passwordConfirmationVisible" x-cloak aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m3 3 18 18M10.58 10.58a2 2 0 0 0 2.83 2.83M9.88 5.09A10.9 10.9 0 0 1 12 4.75c6.25 0 9.75 7.25 9.75 7.25a17.6 17.6 0 0 1-3.02 3.95M6.23 6.23C3.75 8 2.25 12 2.25 12s3.5 7.25 9.75 7.25a10.8 10.8 0 0 0 4.36-.93" /></svg></button>
                                     </div>
                                     <p x-show="passwordConfirmationClientError && (passwordConfirmationTouched || passwordAttempted)" x-text="passwordConfirmationClientError" class="ui-error" x-cloak></p>
@@ -647,7 +707,7 @@ new class extends Component
                         <div @class([
                             'flex justify-end gap-3',
                             'border-t border-line/80 bg-white px-5 py-4 -mx-5 -mb-5',
-                        ])><button type="button" wire:click="closeForms" class="ui-button-secondary">Cancel</button><button type="submit" @class(['ui-button-export' => $editingUserId === null && $resettingUserId === null, 'ui-button-primary' => $editingUserId !== null])>Save User</button></div>
+                        ])><button type="button" x-on:click="requestCloseUserForm()" class="ui-button-secondary">Cancel</button><button type="submit" class="ui-button-export">Save User</button></div>
                     </form>
                 @endif
             </section>

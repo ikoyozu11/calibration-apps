@@ -298,14 +298,9 @@
                     </div>
                 </header>
 
-                <header class="mobile-nav bg-navy text-white lg:hidden" data-mobile-nav data-mobile-header>
-                    <button
-                        type="button"
-                        class="mobile-nav-toggle flex h-16 min-h-0 w-full items-center justify-between gap-3 px-4 text-sm font-semibold leading-none"
-                        aria-controls="mobile-primary-navigation"
-                        aria-expanded="false"
-                    >
-                        <span class="flex min-w-0 items-center gap-2" data-mobile-header-brand>
+                <header class="mobile-nav bg-sidebar-bg text-white lg:hidden" data-mobile-nav data-mobile-header>
+                    <div class="mobile-nav-bar flex h-16 min-h-0 items-center gap-3 px-3 sm:px-4">
+                        <a href="{{ route('home') }}" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-sm font-semibold leading-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" data-mobile-header-brand>
                             <span class="flex h-8 w-8 shrink-0 items-center justify-center">
                                 <img
                                     src="{{ asset('images/icon/instruments-desk-logo-icon.svg') }}"
@@ -313,35 +308,54 @@
                                     class="block h-8 w-8 object-contain"
                                 >
                             </span>
-                            <span class="truncate">
-                                <span class="font-medium text-brand-soft">Instruments</span>
+                            <span class="shrink-0 whitespace-nowrap">
+                                <span class="font-medium text-sidebar-muted">Instruments</span>
                                 <span>Desk</span>
                             </span>
-                        </span>
-                        <span class="flex items-center gap-2" data-mobile-header-menu>
-                            <span>Menu</span>
-                            <span class="mobile-nav-icon" aria-hidden="true">
-                                <span></span>
-                                <span></span>
-                                <span></span>
-                            </span>
-                        </span>
-                    </button>
-                    <div id="mobile-primary-navigation" class="mobile-nav-panel" aria-hidden="true">
-                        <div class="mobile-nav-panel-inner">
-                            <div class="flex min-h-0 flex-col px-3 pt-3 pb-4">
-                                @if (config('calibration_notification_center.enabled', false))
-                                    <div class="border-b border-white/15 px-1 pb-3">
-                                        <livewire:calibration-notification-center :mobile="true" />
-                                    </div>
-                                @endif
-                                <div>
-                                    <x-app-nav />
-                                </div>
-                                <x-user-profile-menu mobile />
-                            </div>
+                            <span class="hidden min-w-0 truncate border-l border-sidebar-divider pl-3 text-xs font-medium text-sidebar-muted sm:inline" data-mobile-header-title>{{ $breadcrumbs[count($breadcrumbs) - 1]['label'] }}</span>
+                        </a>
+
+                        <div class="flex shrink-0 items-center gap-1 sm:gap-2" data-mobile-header-controls>
+                            @if (config('calibration_notification_center.enabled', false))
+                                <livewire:calibration-notification-center :compact="true" />
+                            @endif
+                            <x-user-profile-menu compact />
+                            <button
+                                type="button"
+                                class="mobile-nav-toggle inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-white transition-colors duration-150 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                                aria-controls="mobile-primary-navigation"
+                                aria-expanded="false"
+                                aria-label="Open navigation"
+                                title="Open navigation"
+                                data-mobile-header-menu
+                            >
+                                <span class="mobile-nav-icon" aria-hidden="true">
+                                    <span></span>
+                                    <span></span>
+                                    <span></span>
+                                </span>
+                            </button>
                         </div>
                     </div>
+
+                    <button type="button" class="mobile-nav-backdrop" data-mobile-nav-backdrop aria-label="Close navigation" tabindex="-1"></button>
+
+                    <aside id="mobile-primary-navigation" class="mobile-nav-panel" aria-hidden="true" aria-label="Primary navigation">
+                        <div class="mobile-nav-panel-inner flex min-h-full flex-col px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                            <div class="flex items-center justify-between gap-3 border-b border-sidebar-divider pb-4">
+                                <a href="{{ route('home') }}" class="flex min-w-0 items-center gap-2 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" data-mobile-drawer-brand>
+                                    <img src="{{ asset('images/icon/instruments-desk-logo-icon.svg') }}" alt="Instruments Desk" class="h-9 w-9 shrink-0 object-contain">
+                                    <span class="truncate text-sm font-semibold"><span class="text-sidebar-muted">Instruments</span> Desk</span>
+                                </a>
+                                <button type="button" class="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-white transition-colors duration-150 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" data-mobile-nav-close aria-label="Close navigation" title="Close navigation">
+                                    <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" d="m6 6 12 12M18 6 6 18" /></svg>
+                                </button>
+                            </div>
+                            <div class="min-h-0 flex-1 overflow-y-auto py-5">
+                                <x-app-nav />
+                            </div>
+                        </div>
+                    </aside>
                 </header>
 
                 <div id="main" class="min-w-0">

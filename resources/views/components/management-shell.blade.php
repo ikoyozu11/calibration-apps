@@ -25,25 +25,25 @@
 
         <div class="mt-5 h-px bg-white/20" aria-hidden="true"></div>
 
-        <section aria-label="Management statistics" class="mt-4 grid grid-cols-2 gap-y-4 sm:gap-y-0 md:grid-cols-4">
+        <section aria-label="Management statistics" class="mt-4 grid grid-cols-2 gap-y-4 sm:gap-y-5 md:grid-cols-4 md:gap-y-0">
             @foreach ([
                 ['label' => 'Instruments', 'value' => $overview->instruments],
                 ['label' => 'Locations', 'value' => $overview->locations],
                 ['label' => 'Standards', 'value' => $overview->standards],
                 ['label' => 'Activities', 'value' => $overview->activities],
             ] as $metric)
-                <article data-management-stat @if ($active === 'instruments') data-instruments-stat @endif class="relative flex min-w-0 flex-col items-center gap-1 px-2 py-1 text-center sm:gap-2 sm:px-4">
+                <article data-management-stat @if ($active === 'instruments') data-instruments-stat @endif class="relative flex min-w-0 flex-col items-center gap-2 px-2 py-1 text-center sm:px-4">
                     @if ($loop->index > 0)
                         <span class="pointer-events-none absolute left-0 top-1/2 hidden h-10 w-px -translate-y-1/2 bg-white/15 md:block" aria-hidden="true"></span>
                     @endif
-                    @if ($loop->index === 2)
+                    @if ($loop->index % 2 === 1)
                         <span class="pointer-events-none absolute left-0 top-0 h-full w-px bg-white/15 md:hidden" aria-hidden="true"></span>
                     @endif
                     <div class="flex items-center gap-2">
                         <span class="size-2 shrink-0 rounded-full bg-white/15" aria-hidden="true"></span>
-                        <p class="text-[10px] font-medium leading-tight text-blue-50/80 sm:text-sm">{{ $metric['label'] }}</p>
+                        <p class="text-sm font-medium leading-tight text-blue-50/80">{{ $metric['label'] }}</p>
                     </div>
-                    <p class="text-2xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl" data-management-counter="{{ $metric['value'] }}" @if ($active === 'instruments') data-instruments-counter="{{ $metric['value'] }}" @endif>{{ $metric['value'] }}</p>
+                    <p class="text-3xl font-semibold tracking-tight tabular-nums text-white sm:text-4xl" data-management-counter="{{ $metric['value'] }}" @if ($active === 'instruments') data-instruments-counter="{{ $metric['value'] }}" @endif>{{ $metric['value'] }}</p>
                 </article>
             @endforeach
         </section>

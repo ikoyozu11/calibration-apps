@@ -1,6 +1,7 @@
 <?php
 
 use App\Authorization\ApplicationRoleName;
+use App\Authorization\AssignApplicationRole;
 use App\Authorization\ManageApplicationUsers;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -134,6 +135,89 @@ it('applies the same password policy to Add User and Reset Password', function (
         ->set('password_confirmation', 'different1')
         ->call('resetPassword')
         ->assertHasErrors(['password' => 'Passwords do not match.']);
+});
+
+it('hydrates edit and reset modal state without stale validation or sensitive values', function (): void {
+    createUserManagementTables();
+    $admin = actingAsRole(ApplicationRoleName::Administrator, User::factory()->create(['name' => 'Admin']));
+    seedManagedIdentity($admin, ApplicationRoleName::Administrator);
+    $engineer = User::factory()->create([
+        'name' => 'Engineer',
+        'email' => 'engineer@example.com',
+    ]);
+    app(AssignApplicationRole::class)->assign((int) $engineer->id, ApplicationRoleName::Engineer);
+    seedManagedIdentity($engineer, ApplicationRoleName::Engineer);
+
+    $component = Livewire::test('pages::users')
+        ->call('openEdit', $engineer->id)
+        ->assertSet('formOpen', true)
+        ->assertSet('editingUserId', $engineer->id)
+        ->assertSet('resettingUserId', null)
+        ->assertSet('name', 'Engineer')
+        ->assertSet('username', 'engineer'.$engineer->id)
+        ->assertSet('email', 'engineer@example.com')
+        ->assertSet('role', ApplicationRoleName::Engineer->value)
+        ->assertSee('data-user-form-field data-initial-value="Engineer"', false)
+        ->set('name', '')
+        ->call('saveUser')
+        ->assertHasErrors(['name'])
+        ->assertSet('formOpen', true);
+
+    $component
+        ->call('openResetPassword', $engineer->id)
+        ->assertSet('formOpen', true)
+        ->assertSet('editingUserId', null)
+        ->assertSet('resettingUserId', $engineer->id)
+        ->assertSet('password', '')
+        ->assertSet('password_confirmation', '')
+        ->assertHasNoErrors();
+});
+
+it('clears reset password validation when closing without a password value', function (): void {
+    createUserManagementTables();
+    $admin = actingAsRole(ApplicationRoleName::Administrator, User::factory()->create(['name' => 'Admin']));
+    seedManagedIdentity($admin, ApplicationRoleName::Administrator);
+    $engineer = User::factory()->create(['name' => 'Engineer']);
+    seedManagedIdentity($engineer, ApplicationRoleName::Engineer);
+
+    Livewire::test('pages::users')
+        ->call('openResetPassword', $engineer->id)
+        ->assertHasNoErrors()
+        ->call('resetPassword')
+        ->assertHasErrors(['password' => 'Password is required.'])
+        ->assertSet('formOpen', true)
+        ->call('closeForms')
+        ->assertSet('formOpen', false)
+        ->assertHasNoErrors()
+        ->call('finalizeClosedForm')
+        ->assertSet('password', '')
+        ->assertSet('password_confirmation', '');
+});
+
+it('keeps the user modal close and transition lifecycle centralized', function (): void {
+    $view = file_get_contents(resource_path('views/pages/⚡users.blade.php'));
+    $script = file_get_contents(resource_path('js/app.js'));
+
+    expect($view)->not->toBeFalse()
+        ->and($script)->not->toBeFalse()
+        ->and($view)->toContain('data-user-form-modal')
+        ->toContain('requestCloseUserForm')
+        ->toContain('data-user-form-field')
+        ->toContain('x-on:transitionend.self')
+        ->toContain('finalizeClosedForm')
+        ->and($script)->toContain('function confirmUserFormDiscard')
+        ->toContain('userFormDiscardConfirmation')
+        ->toContain("await component.call('closeForms')");
+});
+
+it('keeps edit and reset forms visually aligned with the add user modal contract', function (): void {
+    $view = file_get_contents(resource_path('views/pages/⚡users.blade.php'));
+
+    expect($view)->not->toBeFalse()
+        ->and(substr_count($view, 'max-w-[560px]'))->toBe(1)
+        ->and(substr_count($view, 'class="ui-button-export"'))->toBe(2)
+        ->and($view)->not->toContain("'max-w-xl' =>")
+        ->not->toContain("'ui-button-primary' => ".'$editingUserId'.' !== null');
 });
 
 it('denies User Management to Engineer and Viewer at the route and Livewire mount', function (ApplicationRoleName $role): void {

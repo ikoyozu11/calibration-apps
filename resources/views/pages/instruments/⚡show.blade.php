@@ -922,7 +922,7 @@ new class extends Component
 
                     <div>
                         <label for="edit-identity-status" class="ui-label">Instrument Status</label>
-                        <select id="edit-identity-status" data-identity-field wire:model="editIsActive" class="ui-input mt-1">
+                        <select id="edit-identity-status" data-identity-field data-initial-value="{{ $this->editIsActive ? '1' : '0' }}" wire:model="editIsActive" class="ui-input mt-1">
                             <option value="1">Active</option>
                             <option value="0">Inactive</option>
                         </select>

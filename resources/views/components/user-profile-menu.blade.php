@@ -1,4 +1,4 @@
-@props(['mobile' => false, 'header' => false])
+@props(['mobile' => false, 'header' => false, 'compact' => false])
 
 @php
     /** @var array{full_name: string, username: string, email: string, role: string, account_status: string, initials: string} $profile */
@@ -32,6 +32,66 @@
                     Log out
                 </button>
             </form>
+        </div>
+    </div>
+@elseif ($compact)
+    <div
+        x-data="{ open: false }"
+        x-on:keydown.escape.window="if (open) { open = false; $refs.profileTrigger.focus(); }"
+        x-on:click.outside="open = false"
+        x-on:instruments-desk-notifications-open.window="open = false"
+        x-on:instruments-desk-mobile-nav-open.window="open = false"
+        class="app-compact-profile relative shrink-0"
+    >
+        <button
+            type="button"
+            x-ref="profileTrigger"
+            class="app-compact-profile-trigger"
+            aria-haspopup="menu"
+            :aria-expanded="open ? 'true' : 'false'"
+            aria-label="Open account menu"
+            x-on:click="open = !open; if (open) { window.dispatchEvent(new CustomEvent('instruments-desk-profile-open')); }"
+        >
+            <span class="app-header-profile-avatar" aria-hidden="true">{{ $profile['initials'] }}</span>
+            <span class="app-compact-profile-copy">
+                <span class="block max-w-32 truncate text-sm font-semibold text-white">{{ $profile['full_name'] }}</span>
+                <span class="block max-w-32 truncate text-xs text-sidebar-muted">{{ $profile['role'] }}</span>
+            </span>
+            <svg class="app-compact-profile-chevron" :class="open ? 'rotate-180' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6" /></svg>
+        </button>
+
+        <div class="app-compact-profile-positioner">
+        <div
+            x-cloak
+            x-show="open"
+            x-transition:enter="transition ease-out duration-150 app-compact-panel-transition"
+            x-transition:enter-start="app-compact-panel-enter-start"
+            x-transition:enter-end="translate-y-0 opacity-100"
+            x-transition:leave="transition ease-in duration-100 app-compact-panel-transition"
+            x-transition:leave-start="translate-y-0 opacity-100"
+            x-transition:leave-end="app-compact-panel-leave-end"
+            class="app-compact-profile-menu"
+            role="menu"
+        >
+            <div class="app-header-profile-identity">
+                <span class="app-header-profile-avatar" aria-hidden="true">{{ $profile['initials'] }}</span>
+                <span class="min-w-0"><span class="block truncate text-sm font-semibold text-navy">{{ $profile['full_name'] }}</span><span class="block truncate text-xs text-muted">{{ $profile['role'] }}</span></span>
+            </div>
+            <div class="app-header-profile-menu-divider" aria-hidden="true"></div>
+            <div class="grid gap-2 p-2">
+                <a href="{{ route('profile.show') }}" class="app-header-profile-menu-item" role="menuitem" x-on:click="open = false">
+                    <svg class="app-header-profile-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19.5a6 6 0 0 0-6 0M12 13.5a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5ZM4.5 20.25h15" /></svg>
+                    My Profile
+                </a>
+                <form method="POST" action="{{ route('logout') }}">
+                    @csrf
+                    <button type="submit" class="app-header-profile-menu-item app-header-profile-menu-item-danger" role="menuitem">
+                        <svg class="app-header-profile-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6A2.25 2.25 0 0 0 5.25 5.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15M12 9l3 3m0 0-3 3m3-3H9" /></svg>
+                        Log out
+                    </button>
+                </form>
+            </div>
+        </div>
         </div>
     </div>
 @else

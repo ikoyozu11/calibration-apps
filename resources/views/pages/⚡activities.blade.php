@@ -299,19 +299,23 @@ new class extends Component
     <x-management-shell active="activities">
 
         <section data-management-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="activity-master-heading">
-            <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <h2 id="activity-master-heading" class="text-base font-semibold tracking-tight text-navy">Activity Master</h2>
-                <div data-management-toolbar class="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <label for="activity-master-search" class="sr-only">Search by name or activity code</label>
-                    <input id="activity-master-search" type="search" wire:model.live.debounce.300ms="search" maxlength="100" class="ui-input" placeholder="Name or activity code">
+            <div data-master-table-header>
+                <div class="flex flex-col items-start justify-between gap-3 border-b border-line/80 bg-white px-5 py-4 md:flex-row md:items-center">
+                    <h2 id="activity-master-heading" class="min-w-0 flex-1 text-left text-base font-semibold tracking-tight text-navy">Activity Master</h2>
                     @can('masterdata.manage')
-                        <button x-ref="addActivityButton" type="button" wire:click="startAdding" class="btn-add ui-button-management-primary">
-                            <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                <path stroke-linecap="round" d="M12 5v14M5 12h14" />
-                            </svg>
-                            <span>Add New Activity</span>
+                        <button x-ref="addActivityButton" type="button" wire:click="startAdding" class="btn-add ui-button-management-primary table-control-action w-full sm:w-auto">
+                        <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                            <path stroke-linecap="round" d="M12 5v14M5 12h14" />
+                        </svg>
+                        <span>Add New Activity</span>
                         </button>
                     @endcan
+                </div>
+                <div data-management-toolbar data-master-table-toolbar class="grid gap-3 border-b border-line/80 bg-white px-5 py-4">
+                    <label for="activity-master-search" class="table-control-label master-table-search">
+                        Search
+                        <input id="activity-master-search" type="search" wire:model.live.debounce.300ms="search" maxlength="100" class="ui-input" placeholder="Name or activity code">
+                    </label>
                 </div>
             </div>
 

@@ -2677,6 +2677,59 @@ async function confirmIdentityDiscard({ componentId }) {
     }
 }
 
+async function confirmUserFormDiscard({ componentId, mode = 'create' }) {
+    if (typeof componentId !== 'string' || Swal.isVisible()) {
+        return;
+    }
+
+    const component = window.Livewire?.find(componentId);
+
+    if (!component) {
+        return;
+    }
+
+    if (mode === 'create') {
+        await component.call('closeForms');
+
+        return;
+    }
+
+    const fields = document.querySelectorAll(`[data-component-id="${CSS.escape(componentId)}"] [data-user-form-field]`);
+    const hasChanges = [...fields].some((field) => field.value !== (field.dataset.initialValue ?? ''));
+
+    if (!hasChanges) {
+        await component.call('closeForms');
+
+        return;
+    }
+
+    const modalSuspension = suspendOriginatingModal(componentId);
+    const result = await Swal.fire({
+        ...precisionConfirmation({
+            variant: 'management-unsaved',
+            icon: 'warning',
+            title: 'Discard Changes?',
+            description: 'You have unsaved changes in this form.',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Your changes will be lost',
+                body: 'Closing this form without saving will discard your unsaved changes.',
+                tone: 'warning',
+                icon: 'warning',
+            }),
+            confirmButtonText: 'Discard Changes',
+            cancelButtonText: 'Continue Editing',
+            reverseButtons: false,
+        }),
+    });
+
+    if (result.isConfirmed) {
+        releaseOriginatingModal(modalSuspension);
+        await component.call('closeForms');
+    } else {
+        restoreOriginatingModal(modalSuspension);
+    }
+}
+
 async function confirmStandardDiscard({ componentId }) {
     if (typeof componentId !== 'string' || Swal.isVisible()) {
         return;
@@ -3895,7 +3948,31 @@ function registerLivewireNotifications() {
     registerColumnDragAndDrop();
 }
 
+function closeResponsiveNavigation({ restoreFocus = false } = {}) {
+    document.querySelectorAll('[data-mobile-nav]').forEach((navigation) => {
+        navigation.__closeMobileNav?.({ restoreFocus });
+    });
+}
+
+function registerResponsiveOverlayCoordination() {
+    if (window.__instrumentsDeskResponsiveOverlayCoordinationRegistered) {
+        return;
+    }
+
+    window.__instrumentsDeskResponsiveOverlayCoordinationRegistered = true;
+
+    window.addEventListener('instruments-desk-notifications-open', () => closeResponsiveNavigation());
+    window.addEventListener('instruments-desk-profile-open', () => closeResponsiveNavigation());
+    window.addEventListener('resize', () => {
+        if (window.matchMedia('(min-width: 64rem)').matches) {
+            closeResponsiveNavigation();
+        }
+    }, { passive: true });
+}
+
 function registerMobileNavigation() {
+    registerResponsiveOverlayCoordination();
+
     document.querySelectorAll('[data-mobile-nav]').forEach((navigation) => {
         if (navigation.dataset.mobileNavRegistered === 'true') {
             return;
@@ -3903,8 +3980,10 @@ function registerMobileNavigation() {
 
         const toggle = navigation.querySelector('.mobile-nav-toggle');
         const panel = navigation.querySelector('.mobile-nav-panel');
+        const closeButton = navigation.querySelector('[data-mobile-nav-close]');
+        const backdrop = navigation.querySelector('[data-mobile-nav-backdrop]');
 
-        if (!toggle || !panel) {
+        if (!toggle || !panel || !closeButton || !backdrop) {
             return;
         }
 
@@ -3913,12 +3992,17 @@ function registerMobileNavigation() {
         const close = ({ restoreFocus = false } = {}) => {
             navigation.removeAttribute('data-mobile-nav-open');
             toggle.setAttribute('aria-expanded', 'false');
+            toggle.setAttribute('aria-label', 'Open navigation');
+            toggle.setAttribute('title', 'Open navigation');
             panel.setAttribute('aria-hidden', 'true');
+            document.documentElement.classList.remove('mobile-nav-scroll-locked');
 
             if (restoreFocus) {
                 toggle.focus();
             }
         };
+
+        navigation.__closeMobileNav = close;
 
         toggle.addEventListener('click', () => {
             const isOpen = navigation.hasAttribute('data-mobile-nav-open');
@@ -3930,8 +4014,16 @@ function registerMobileNavigation() {
 
             navigation.setAttribute('data-mobile-nav-open', '');
             toggle.setAttribute('aria-expanded', 'true');
+            toggle.setAttribute('aria-label', 'Close navigation');
+            toggle.setAttribute('title', 'Close navigation');
             panel.setAttribute('aria-hidden', 'false');
+            document.documentElement.classList.add('mobile-nav-scroll-locked');
+            window.dispatchEvent(new CustomEvent('instruments-desk-mobile-nav-open'));
+            closeButton.focus();
         });
+
+        closeButton.addEventListener('click', () => close({ restoreFocus: true }));
+        backdrop.addEventListener('click', () => close({ restoreFocus: true }));
 
         navigation.querySelectorAll('a').forEach((link) => {
             link.addEventListener('click', () => close());
@@ -4197,6 +4289,8 @@ function initializeLoginAnimations() {
     const footer = formContent?.querySelector('p.mt-8');
     const reducedMotion = prefersReducedMotion();
 
+    initializeLoginAutofocus(page);
+
     form?.addEventListener('submit', () => {
         if (form.dataset.submitting === 'true') {
             return;
@@ -4269,6 +4363,37 @@ function initializeLoginAnimations() {
         delay: 2.82,
     });
 
+}
+
+function initializeLoginAutofocus(page) {
+    const loginInput = page.querySelector('input[name="login"]');
+
+    if (!loginInput || !canUseDesktopAutofocus()) {
+        return;
+    }
+
+    const activeElement = document.activeElement;
+
+    if (activeElement && activeElement !== document.body && activeElement !== document.documentElement) {
+        return;
+    }
+
+    window.requestAnimationFrame(() => {
+        const currentActiveElement = document.activeElement;
+
+        if (currentActiveElement && currentActiveElement !== document.body && currentActiveElement !== document.documentElement) {
+            return;
+        }
+
+        loginInput.focus({ preventScroll: true });
+    });
+}
+
+function canUseDesktopAutofocus() {
+    const supportsFinePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const hasTouchInput = window.matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints ?? 0) > 0;
+
+    return supportsFinePointer && !hasTouchInput;
 }
 
 function dashboardAnimationTargets(page) {
@@ -6124,6 +6249,7 @@ window.instrumentsDeskNotifications = {
     standardMasterDiscardConfirmation: confirmStandardMasterDiscard,
     activityMasterDiscardConfirmation: confirmActivityMasterDiscard,
     identityDiscardConfirmation: confirmIdentityDiscard,
+    userFormDiscardConfirmation: confirmUserFormDiscard,
     templateRecoveryConfirmation: confirmTemplateRecovery,
     testResultClearConfirmation: confirmTestResultClear,
 };

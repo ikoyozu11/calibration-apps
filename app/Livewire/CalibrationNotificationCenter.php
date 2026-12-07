@@ -10,14 +10,17 @@ final class CalibrationNotificationCenter extends Component
 {
     public bool $mobile = false;
 
+    public bool $compact = false;
+
     public int $unreadCount = 0;
 
     /** @var list<array{notificationId:int,eventType:string,isRead:bool,instrumentName:string,instrumentType:string,dueDate:string,createdAt:string,targetAvailable:bool,targetUrl:?string}> */
     public array $notifications = [];
 
-    public function mount(bool $mobile = false): void
+    public function mount(bool $mobile = false, bool $compact = false): void
     {
         $this->mobile = $mobile;
+        $this->compact = $compact;
 
         if ($this->enabled()) {
             $this->refreshNotifications();

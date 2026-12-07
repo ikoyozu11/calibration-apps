@@ -1,14 +1,15 @@
 <section data-calibrations-reports-panel data-calibrations-content class="ui-card overflow-hidden" aria-labelledby="calibration-reports-heading">
+    <div data-calibrations-reports-controls>
     <div data-calibrations-reports-header class="flex flex-col items-start justify-between gap-3 border-b border-line/80 bg-white px-5 py-4 md:flex-row md:items-center">
         <h2 id="calibration-reports-heading" class="min-w-0 flex-1 text-left text-base font-semibold tracking-tight text-navy">Calibration Reports</h2>
         <div data-calibrations-report-actions class="flex shrink-0 flex-col items-end gap-1.5 md:flex-row md:items-center md:gap-2">
-            <button type="button" wire:click="clearReportFilters" class="ui-button-outline gap-1.5 whitespace-nowrap px-3 py-2 text-xs sm:px-4 sm:text-sm">
+            <button type="button" wire:click="clearReportFilters" class="ui-button-outline table-control-action gap-1.5 whitespace-nowrap px-3 py-2 text-xs sm:px-4 sm:text-sm">
                 <svg aria-hidden="true" class="h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M3.5 5.25h8.25M3.5 10h5.5M3.5 14.75h3.25M14.25 11.5l3 3m0-3-3 3M12.5 5.25h4" />
                 </svg>
                 Clear Filters
             </button>
-            <button type="button" x-ref="exportButton" wire:click="openExportModal" class="ui-button-export gap-1.5 whitespace-nowrap px-3 py-2 text-xs sm:px-4 sm:text-sm" wire:loading.attr="disabled" wire:target="openExportModal">
+            <button type="button" x-ref="exportButton" wire:click="openExportModal" class="ui-button-export table-control-action gap-1.5 whitespace-nowrap px-3 py-2 text-xs sm:px-4 sm:text-sm" wire:loading.attr="disabled" wire:target="openExportModal">
                 <svg aria-hidden="true" class="h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="currentColor">
                     <path d="M10 2.5a1 1 0 0 1 1 1v7.09l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42l2.3 2.3V3.5a1 1 0 0 1 1-1ZM4 15.5a1 1 0 0 1 1 1v.5h10v-.5a1 1 0 1 1 2 0v1.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-1.5a1 1 0 0 1 1-1Z" />
                 </svg>
@@ -18,7 +19,7 @@
     </div>
 
     <div data-calibrations-toolbar class="grid grid-cols-2 gap-3 border-b border-line/80 bg-white px-5 py-4 lg:grid-cols-[10rem_1fr_2fr_6rem]">
-        <label class="text-sm font-medium text-navy">
+        <label class="table-control-label order-2 sm:order-none">
             Calibration Year
             <select wire:model.live="reportYear" class="ui-input mt-1 w-full">
                 @foreach ($reportYears as $option)
@@ -26,7 +27,7 @@
                 @endforeach
             </select>
         </label>
-        <label class="text-sm font-medium text-navy">
+        <label class="table-control-label order-3 sm:order-none">
             Location
             <select wire:model.live="reportLocation" class="ui-input mt-1 w-full">
                 <option value="">All Locations</option>
@@ -35,11 +36,11 @@
                 @endforeach
             </select>
         </label>
-        <label class="col-span-2 text-sm font-medium text-navy md:col-span-1">
+        <label class="table-control-label order-1 col-span-2 md:col-span-1 sm:order-none">
             Search
             <input wire:model.live.debounce.300ms="reportSearch" type="search" placeholder="Name, brand, type, serial, asset..." class="ui-input mt-1 w-full">
         </label>
-        <label class="col-span-2 text-sm font-medium text-navy md:col-span-1">
+        <label class="table-control-label order-4 col-span-2 md:col-span-1 sm:order-none">
             Per page
             <select wire:model.live="reportPerPage" class="ui-input mt-1 w-full">
                 <option value="10">10</option>
@@ -47,6 +48,7 @@
                 <option value="50">50</option>
             </select>
         </label>
+    </div>
     </div>
 
     @if ($reportRows->isEmpty())

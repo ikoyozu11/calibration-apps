@@ -31,7 +31,7 @@
             </svg>
         </div>
 
-        <section class="hidden min-h-screen items-center justify-center bg-white px-8 py-12 xl:flex xl:justify-end xl:px-0" aria-label="Instruments Desk overview">
+        <section class="hidden min-h-screen items-center justify-center bg-canvas px-8 py-12 xl:flex xl:justify-end xl:px-0" aria-label="Instruments Desk overview">
             <img
                 data-login-illustration
                 src="{{ asset('images/auth/Instruments Desk Calibration Dashboard.webp') }}"
@@ -40,7 +40,7 @@
             >
         </section>
 
-        <main class="flex min-h-screen flex-col items-center justify-center bg-white px-6 py-8 sm:px-10 sm:py-12 md:py-16 xl:flex-row xl:justify-start xl:px-0 xl:py-10">
+        <main class="flex min-h-screen flex-col items-center justify-center bg-canvas px-6 py-8 sm:px-10 sm:py-12 md:py-16 xl:flex-row xl:justify-start xl:px-0 xl:py-10">
             <div data-login-mobile-brand class="mb-7 flex w-full justify-center xl:hidden sm:mb-10">
                 <img
                     src="{{ asset('images/auth/logo-text-only.png') }}"
@@ -51,25 +51,24 @@
 
             <div data-login-form-content class="w-full max-w-[440px] sm:max-w-[480px] xl:max-w-[420px]">
                 <div data-login-heading class="mb-8 text-center lg:text-left">
-                    <h1 class="mt-3 text-3xl font-semibold tracking-tight text-[#142D50]">Welcome back</h1>
+                    <h1 class="mt-3 text-3xl font-semibold tracking-tight text-navy">Welcome back</h1>
                     <p class="mt-2 text-sm leading-6 text-muted">Log in to your Instruments Desk account.</p>
                 </div>
 
-                <form data-login-form method="POST" action="{{ route('login.store') }}" class="rounded-2xl border border-[#142D50]/10 bg-white p-6 shadow-[0_20px_50px_-28px_rgb(20_45_80/0.45)] sm:p-8">
+                <form data-login-form method="POST" action="{{ route('login.store') }}" class="ui-card p-6 sm:p-8">
                     @csrf
 
                     <div class="flex flex-col gap-5">
                         <div>
-                            <label for="login" class="block text-sm font-medium text-[#142D50]">Email or username</label>
+                            <label for="login" class="ui-label">Email or username</label>
                             <input
                                 id="login"
                                 name="login"
                                 type="text"
                                 value="{{ old('login') }}"
                                 required
-                                autofocus
                                 autocomplete="username"
-                                class="mt-2 w-full rounded-xl border border-[#142D50]/15 bg-[#EAF2FC]/45 px-3.5 py-3 text-sm text-ink shadow-sm outline-none transition placeholder:text-muted/70 focus:border-[#245BA6] focus:ring-2 focus:ring-[#245BA6]/25"
+                                class="ui-input mt-1 placeholder:text-muted/70"
                             >
                             @error('login')
                                 <p class="mt-1.5 text-sm text-overdue" role="alert">{{ $message }}</p>
@@ -77,20 +76,20 @@
                         </div>
 
                         <div>
-                            <label for="password" class="block text-sm font-medium text-[#142D50]">Password</label>
-                            <div class="relative mt-2">
+                            <label for="password" class="ui-label">Password</label>
+                            <div class="relative">
                                 <input
                                     id="password"
                                     name="password"
                                     type="password"
                                     required
                                     autocomplete="current-password"
-                                    class="w-full rounded-xl border border-[#142D50]/15 bg-[#EAF2FC]/45 px-3.5 py-3 pr-12 text-sm text-ink shadow-sm outline-none transition focus:border-[#245BA6] focus:ring-2 focus:ring-[#245BA6]/25"
+                                    class="ui-input mt-1 pr-12"
                                 >
                                 <button
                                     type="button"
                                     id="password-visibility"
-                                    class="absolute inset-y-0 right-0 flex items-center px-3 text-muted transition hover:text-[#142D50] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#245BA6]"
+                                    class="absolute inset-y-0 right-0 mt-1 flex items-center px-3 text-muted transition hover:text-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                                     aria-controls="password"
                                     aria-pressed="false"
                                     aria-label="Show password"
@@ -111,7 +110,7 @@
                             @enderror
                         </div>
 
-                        <button type="submit" class="mt-1 inline-flex w-full items-center justify-center rounded-xl bg-[#245BA6] px-4 py-3 text-sm font-semibold text-white shadow-[0_12px_20px_-12px_rgb(36_91_166/0.9)] transition hover:bg-[#142D50] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#245BA6]">
+                        <button type="submit" class="ui-button-management-primary mt-1 w-full py-3">
                             Log in
                         </button>
                     </div>

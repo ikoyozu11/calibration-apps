@@ -6,14 +6,19 @@
     @class([
         'app-header-notifications relative shrink-0',
         'app-mobile-notifications' => $mobile,
+        'app-compact-notifications' => $compact,
     ])
+    x-on:instruments-desk-mobile-nav-open.window="open = false"
 >
     <button
         type="button"
         x-ref="notificationTrigger"
         x-on:click="open = !open; if (open) { window.dispatchEvent(new CustomEvent('instruments-desk-notifications-open')); }"
         wire:click="refreshNotifications"
-        class="app-header-notifications-trigger"
+        @class([
+            'app-header-notifications-trigger',
+            'app-compact-notifications-trigger' => $compact,
+        ])
         aria-label="Notifications{{ $unreadCount > 0 ? ', '.$unreadCount.' unread' : '' }}"
         aria-controls="global-notification-menu"
         :aria-expanded="open ? 'true' : 'false'"
@@ -27,17 +32,23 @@
         @endif
     </button>
 
+    @if ($compact)
+        <div class="app-compact-notifications-positioner">
+    @endif
     <div
         id="global-notification-menu"
         x-cloak
         x-show="open"
-        x-transition:enter="transition ease-out duration-150"
-        x-transition:enter-start="translate-y-1 opacity-0"
+        x-transition:enter="transition ease-out duration-150 {{ $compact ? 'app-compact-panel-transition' : '' }}"
+        x-transition:enter-start="{{ $compact ? 'app-compact-panel-enter-start' : 'translate-y-1 opacity-0' }}"
         x-transition:enter-end="translate-y-0 opacity-100"
-        x-transition:leave="transition ease-in duration-100"
+        x-transition:leave="transition ease-in duration-100 {{ $compact ? 'app-compact-panel-transition' : '' }}"
         x-transition:leave-start="translate-y-0 opacity-100"
-        x-transition:leave-end="translate-y-1 opacity-0"
-        class="app-header-notifications-menu"
+        x-transition:leave-end="{{ $compact ? 'app-compact-panel-leave-end' : 'translate-y-1 opacity-0' }}"
+        @class([
+            'app-header-notifications-menu',
+            'app-compact-notifications-menu' => $compact,
+        ])
         role="menu"
         aria-label="Calibration notifications"
     >
@@ -127,4 +138,7 @@
             </div>
         @endif
     </div>
+    @if ($compact)
+        </div>
+    @endif
 </div>

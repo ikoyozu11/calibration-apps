@@ -107,8 +107,8 @@ it('loads the calibration index through the safe sqlite read connection', functi
 
     $this->get(route('calibrations.index'))
         ->assertOk()
-        ->assertSee('Live Gauge')
-        ->assertSee('Live Type');
+        ->assertSee('Frozen Gauge')
+        ->assertSee('Frozen Type');
 });
 
 it('loads start calibration through numeric instrument and type ids', function () {

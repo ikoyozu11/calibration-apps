@@ -15,10 +15,26 @@ use Livewire\Livewire;
 
 function createCalibrationSessionPinningUiTables(): void
 {
+    Schema::create('location', function (Blueprint $table): void {
+        $table->unsignedBigInteger('location_id')->primary();
+        $table->string('location_code');
+        $table->string('location_name');
+        $table->timestamp('created_at')->nullable();
+    });
+
+    Schema::create('detail_location', function (Blueprint $table): void {
+        $table->unsignedBigInteger('detail_location_id')->primary();
+        $table->unsignedBigInteger('location_id');
+        $table->string('detail_location_code');
+        $table->string('detail_location_name');
+        $table->timestamp('created_at')->nullable();
+    });
+
     Schema::create('instrument', function (Blueprint $table): void {
         $table->unsignedBigInteger('instrument_id')->primary();
         $table->string('instrument_name', 150);
         $table->string('serial_number')->nullable();
+        $table->unsignedBigInteger('detail_location_id')->nullable();
         $table->timestamp('created_at');
     });
 

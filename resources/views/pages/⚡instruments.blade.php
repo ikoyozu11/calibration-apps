@@ -186,36 +186,46 @@ new class extends Component
     <x-management-shell active="instruments">
 
         <section data-instruments-panel data-management-panel class="overflow-hidden rounded-2xl border border-line/80 bg-white shadow-[0_1px_2px_rgb(22_49_114/0.06),0_18px_36px_-22px_rgb(22_49_114/0.45)]" aria-labelledby="instruments-heading">
-            <div class="flex flex-col gap-3 border-b border-line/80 bg-white px-5 py-4 md:flex-row md:items-center md:justify-between">
-                <h2 id="instruments-heading" class="text-base font-semibold tracking-tight text-navy">Instrument List</h2>
-                <div data-instruments-toolbar data-management-toolbar class="grid grid-cols-2 gap-2 md:flex md:items-center">
-                    <label for="instrument-location" class="sr-only">Filter by location</label>
-                    <select id="instrument-location" wire:model.live="locationId" class="order-2 min-w-0 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy md:order-none md:w-48">
+            <div data-instruments-table-header>
+                <div class="flex flex-col items-start justify-between gap-3 border-b border-line/80 bg-white px-5 py-4 md:flex-row md:items-center">
+                    <h2 id="instruments-heading" class="min-w-0 flex-1 text-left text-base font-semibold tracking-tight text-navy">Instrument List</h2>
+                </div>
+                <div data-instruments-toolbar data-management-toolbar class="grid grid-cols-2 gap-3 border-b border-line/80 bg-white px-5 py-4 lg:grid-cols-[minmax(0,1fr)_10rem_minmax(0,2fr)_6rem]">
+                    <label for="instrument-location" class="table-control-label order-2 min-w-0 sm:order-none">
+                        Location
+                        <select id="instrument-location" wire:model.live="locationId" class="ui-input md:w-48 lg:w-full">
                         <option value="">All Locations</option>
                         @foreach ($this->locations as $location)
                             <option value="{{ $location->location_id }}">{{ $location->location_name }}</option>
                         @endforeach
-                    </select>
-                    <label for="instrument-status" class="sr-only">Filter by instrument status</label>
-                    <select id="instrument-status" wire:model.live="statusFilter" class="order-3 min-w-0 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy md:order-none md:w-auto">
+                        </select>
+                    </label>
+                    <label for="instrument-status" class="table-control-label order-3 min-w-0 sm:order-none">
+                        Status
+                        <select id="instrument-status" wire:model.live="statusFilter" class="ui-input md:w-auto lg:w-full">
                         <option value="all">All Statuses</option>
                         <option value="active">Active</option>
                         <option value="inactive">Inactive</option>
-                    </select>
-                    <label for="instrument-search" class="sr-only">Search by name, brand, type, or model</label>
-                    <input
-                        id="instrument-search"
-                        type="search"
-                        wire:model.live.debounce.300ms="search"
-                        placeholder="Name, Type, Brand, Model, Serial Number, Location"
-                        class="ui-input order-1 col-span-2 w-full md:order-none md:col-span-1 md:w-64"
-                    >
-                    <label for="instrument-page-size" class="sr-only">Rows per page</label>
-                    <select id="instrument-page-size" wire:model.live="perPage" class="order-4 min-w-0 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy md:order-none md:w-auto">
+                        </select>
+                    </label>
+                    <label for="instrument-search" class="table-control-label order-1 col-span-2 sm:order-none sm:col-span-1">
+                        Search
+                        <input
+                            id="instrument-search"
+                            type="search"
+                            wire:model.live.debounce.300ms="search"
+                            placeholder="Name, Type, Brand, Model, Serial Number, Location"
+                            class="ui-input md:w-64 lg:w-full"
+                        >
+                    </label>
+                    <label for="instrument-page-size" class="table-control-label order-4 min-w-0 sm:order-none">
+                        Per page
+                        <select id="instrument-page-size" wire:model.live="perPage" class="ui-input md:w-auto lg:w-full">
                         <option value="10">10</option>
                         <option value="25">25</option>
                         <option value="50">50</option>
-                    </select>
+                        </select>
+                    </label>
                 </div>
             </div>
 
