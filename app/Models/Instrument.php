@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
  * @property string $instrument_name
  * @property string|null $serial_number
  * @property int|null $detail_location_id
+ * @property bool $is_active
  * @property string|null $description
  * @property Carbon $created_at
  * @property-read Collection<int, Calibration> $calibrations
@@ -30,6 +31,13 @@ class Instrument extends Model
     protected $table = 'instrument';
 
     protected $primaryKey = 'instrument_id';
+
+    protected function casts(): array
+    {
+        return [
+            'is_active' => 'boolean',
+        ];
+    }
 
     /** @return HasMany<Calibration, $this> */
     public function calibrations(): HasMany

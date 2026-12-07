@@ -22,6 +22,8 @@ new class extends Component
 
     public string $locationId = '';
 
+    public string $statusFilter = 'all';
+
     public int $perPage = 10;
 
     public function mount(): void
@@ -43,6 +45,11 @@ new class extends Component
     }
 
     public function updatedLocationId(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedStatusFilter(): void
     {
         $this->resetPage();
     }
@@ -83,6 +90,7 @@ new class extends Component
             ->select([
                 'instrument.instrument_id',
                 'instrument.instrument_name',
+                'instrument.is_active',
                 'instrument.detail_location_id',
                 'instrument_type.instrument_type_id',
                 'instrument_type.type_name',
@@ -100,6 +108,9 @@ new class extends Component
                 $query->whereHas('detailLocation', function (Builder $query): void {
                     $query->where('detail_location.location_id', (int) $this->locationId);
                 });
+            })
+            ->when(in_array($this->statusFilter, ['active', 'inactive'], true), function (Builder $query): void {
+                $query->where('instrument.is_active', $this->statusFilter === 'active');
             })
             ->whereIdentityMatches($this->search)
             ->orderBy('instrument.instrument_id')
@@ -185,6 +196,12 @@ new class extends Component
                             <option value="{{ $location->location_id }}">{{ $location->location_name }}</option>
                         @endforeach
                     </select>
+                    <label for="instrument-status" class="sr-only">Filter by instrument status</label>
+                    <select id="instrument-status" wire:model.live="statusFilter" class="order-3 min-w-0 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy md:order-none md:w-auto">
+                        <option value="all">All Statuses</option>
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
+                    </select>
                     <label for="instrument-search" class="sr-only">Search by name, brand, type, or model</label>
                     <input
                         id="instrument-search"
@@ -194,7 +211,7 @@ new class extends Component
                         class="ui-input order-1 col-span-2 w-full md:order-none md:col-span-1 md:w-64"
                     >
                     <label for="instrument-page-size" class="sr-only">Rows per page</label>
-                    <select id="instrument-page-size" wire:model.live="perPage" class="order-3 min-w-0 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy md:order-none md:w-auto">
+                    <select id="instrument-page-size" wire:model.live="perPage" class="order-4 min-w-0 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-navy md:order-none md:w-auto">
                         <option value="10">10</option>
                         <option value="25">25</option>
                         <option value="50">50</option>
@@ -217,6 +234,7 @@ new class extends Component
                                 <th scope="col">Asset Number</th>
                                 <th scope="col">Location</th>
                                 <th scope="col">Detail Location</th>
+                                <th scope="col">Status</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -237,6 +255,7 @@ new class extends Component
                                     <td class="break-words text-navy/70">{{ $row['asset_number'] }}</td>
                                     <td class="text-navy/80">{{ $row['location'] }}</td>
                                     <td class="text-navy/80">{{ $row['detail_location'] }}</td>
+                                    <td class="px-5 py-3.5"><x-status-badge :status="$instrument->is_active ? 'Active' : 'Inactive'" /></td>
                                 </tr>
                             @endforeach
                         </tbody>

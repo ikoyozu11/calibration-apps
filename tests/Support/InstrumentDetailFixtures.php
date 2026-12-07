@@ -22,6 +22,7 @@ function createInstrumentDetailTestTables(bool $withVersioning = true): void
         $table->string('instrument_name', 150);
         $table->string('serial_number')->nullable();
         $table->unsignedBigInteger('detail_location_id')->nullable();
+        $table->boolean('is_active')->default(true);
         $table->text('description')->nullable();
         $table->timestamp('created_at');
     });

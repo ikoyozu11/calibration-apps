@@ -19,6 +19,7 @@ it('renders one instrument type identity', function () {
     DB::table('instrument')->insert([
         'instrument_id' => 3,
         'instrument_name' => 'Sodiline',
+        'is_active' => false,
         'serial_number' => 'WEIGHT-001',
         'detail_location_id' => 2,
         'description' => 'Prototype instrument',
@@ -60,6 +61,7 @@ it('renders one instrument type identity', function () {
 
     $response
         ->assertSee('Instrument Identity')
+        ->assertSee('Inactive')
         ->assertSee('Sodiline')
         ->assertDontSee('Prototype instrument')
         ->assertSee('Plant A')
@@ -111,6 +113,7 @@ it('edits instrument identity including the instrument type name', function () {
     DB::table('instrument')->insert([
         'instrument_id' => 3,
         'instrument_name' => 'Sodiline',
+        'is_active' => true,
         'serial_number' => 'OLD-001',
         'detail_location_id' => 2,
         'description' => 'Prototype instrument',
@@ -132,6 +135,7 @@ it('edits instrument identity including the instrument type name', function () {
 
     Livewire::test('pages::instruments.show', ['instrument' => 3, 'instrumentType' => 31])
         ->call('startEditingIdentity')
+        ->set('editIsActive', false)
         ->set('editInstrumentName', 'Sodiline Updated')
         ->set('editInstrumentType', 'Updated Weight')
         ->set('editSerialNumber', 'NEW-001')
@@ -148,12 +152,25 @@ it('edits instrument identity including the instrument type name', function () {
 
     expect(DB::table('instrument')->where('instrument_id', 3)->first())
         ->instrument_name->toBe('Sodiline Updated')
-        ->serial_number->toBe('NEW-001');
+        ->serial_number->toBe('NEW-001')
+        ->is_active->toBe(0);
     expect(DB::table('instrument_type')->where('instrument_type_id', 31)->first())
         ->type_name->toBe('Updated Weight')
         ->asset_number->toBe('ASSET-10')
         ->brand->toBe('Updated Brand')
         ->max_capacity->toBe(1200);
+});
+
+it('prevents Viewer from changing instrument status', function () {
+    createInstrumentDetailTestTables();
+    insertInstrumentDetailSubject();
+    actingAsRole(ApplicationRoleName::Viewer);
+
+    Livewire::test('pages::instruments.show', ['instrument' => 3, 'instrumentType' => 31])
+        ->call('startEditingIdentity')
+        ->assertForbidden();
+
+    expect(DB::table('instrument')->where('instrument_id', 3)->value('is_active'))->toBe(1);
 });
 
 it('opens the first instrument type from the instrument address', function () {

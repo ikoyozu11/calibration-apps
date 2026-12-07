@@ -37,6 +37,8 @@ new class extends Component
 
     public bool $editingIdentity = false;
 
+    public bool $editIsActive = true;
+
     public string $editInstrumentName = '';
 
     public string $editInstrumentType = '';
@@ -139,6 +141,7 @@ new class extends Component
 
         return [
             ['label' => 'Instrument Name', 'value' => $this->display($loaded->instrument_name)],
+            ['label' => 'Status', 'value' => $loaded->is_active ? 'Active' : 'Inactive'],
             ['label' => 'Location', 'value' => $this->display($loaded->detailLocation?->location?->location_name)],
             ['label' => 'Detail Location', 'value' => $this->display($loaded->detailLocation?->detail_location_name)],
             ['label' => 'Type', 'value' => $this->display($type?->type_name)],
@@ -159,6 +162,7 @@ new class extends Component
         $type = $this->currentInstrumentType();
 
         $this->editInstrumentName = (string) $instrument->instrument_name;
+        $this->editIsActive = (bool) ($instrument->is_active ?? true);
         $this->editInstrumentType = (string) ($type?->type_name ?? '');
         $this->editSerialNumber = (string) ($instrument->serial_number ?? '');
         $this->editDetailLocationId = $instrument->detail_location_id !== null ? (int) $instrument->detail_location_id : null;
@@ -244,6 +248,7 @@ new class extends Component
                     ->where('instrument_id', $this->instrumentId)
                     ->update([
                         'instrument_name' => trim($this->editInstrumentName),
+                        'is_active' => $this->editIsActive,
                         'serial_number' => $this->nullableText($this->editSerialNumber),
                         'detail_location_id' => $this->editDetailLocationId,
                     ]);
@@ -280,6 +285,7 @@ new class extends Component
         }
 
         $this->loadedInstrument?->setAttribute('instrument_name', trim($this->editInstrumentName));
+        $this->loadedInstrument?->setAttribute('is_active', $this->editIsActive);
         $this->loadedInstrumentType?->setAttribute('type_name', trim($this->editInstrumentType));
         $this->loadedInstrument?->setAttribute('serial_number', $this->nullableText($this->editSerialNumber));
         $this->loadedInstrument?->setAttribute('detail_location_id', $this->editDetailLocationId);
@@ -525,6 +531,7 @@ new class extends Component
     {
         $this->validate([
             'editInstrumentName' => ['required', 'string', 'max:150'],
+            'editIsActive' => ['required', 'boolean'],
             'editInstrumentType' => ['required', 'string', 'max:150'],
             'editSerialNumber' => ['nullable', 'string', 'max:255'],
             'editDetailLocationId' => ['nullable', 'integer'],
@@ -554,6 +561,7 @@ new class extends Component
     {
         $this->reset(
             'editInstrumentName',
+            'editIsActive',
             'editInstrumentType',
             'editSerialNumber',
             'editDetailLocationId',
@@ -910,6 +918,15 @@ new class extends Component
                         <label for="edit-identity-serial" class="ui-label">Serial Number</label>
                         <input id="edit-identity-serial" data-identity-field data-initial-value="{{ $this->editSerialNumber }}" wire:model="editSerialNumber" type="text" class="ui-input mt-1" autocomplete="off">
                         @error('editSerialNumber') <p class="ui-error">{{ $message }}</p> @enderror
+                    </div>
+
+                    <div>
+                        <label for="edit-identity-status" class="ui-label">Instrument Status</label>
+                        <select id="edit-identity-status" data-identity-field wire:model="editIsActive" class="ui-input mt-1">
+                            <option value="1">Active</option>
+                            <option value="0">Inactive</option>
+                        </select>
+                        @error('editIsActive') <p class="ui-error">{{ $message }}</p> @enderror
                     </div>
 
                     <div>

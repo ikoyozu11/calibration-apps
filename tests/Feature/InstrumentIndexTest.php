@@ -25,6 +25,7 @@ function createInstrumentIndexTables(): void
         $table->string('instrument_name');
         $table->string('serial_number')->nullable();
         $table->unsignedBigInteger('detail_location_id')->nullable();
+        $table->boolean('is_active')->default(true);
         $table->timestamp('created_at');
     });
 
@@ -49,6 +50,7 @@ function insertInstrumentIndexRow(array $attributes): void
         'instrument_name' => $attributes['instrument_name'],
         'serial_number' => $attributes['serial_number'] ?? null,
         'detail_location_id' => $attributes['detail_location_id'] ?? null,
+        'is_active' => $attributes['is_active'] ?? true,
         'created_at' => '2026-02-01 00:00:00',
     ]);
 }
@@ -394,4 +396,44 @@ it('keeps the page size to ten twenty five or fifty rows', function () {
         ->set('perPage', 100)
         ->assertSet('perPage', 10)
         ->assertDontSee('Gauge 11');
+});
+
+it('filters instruments by active status while keeping all statuses available', function () {
+    createInstrumentIndexTables();
+
+    insertInstrumentIndexRow([
+        'instrument_id' => 1,
+        'instrument_name' => 'Active Gauge',
+        'is_active' => true,
+    ]);
+    insertInstrumentIndexRow([
+        'instrument_id' => 2,
+        'instrument_name' => 'Inactive Gauge',
+        'is_active' => false,
+    ]);
+    DB::table('instrument_type')->insert([
+        [
+            'instrument_type_id' => 1,
+            'instrument_id' => 1,
+            'type_name' => 'Weight',
+        ],
+        [
+            'instrument_type_id' => 2,
+            'instrument_id' => 2,
+            'type_name' => 'Weight',
+        ],
+    ]);
+
+    $component = Livewire::test('pages::instruments')
+        ->assertSee('Active Gauge')
+        ->assertSee('Inactive Gauge')
+        ->set('statusFilter', 'active')
+        ->assertSee('Active Gauge')
+        ->assertDontSee('Inactive Gauge')
+        ->set('statusFilter', 'inactive')
+        ->assertSee('Inactive Gauge')
+        ->assertDontSee('Active Gauge');
+
+    expect(DB::table('instrument')->where('is_active', true)->count())->toBe(1)
+        ->and(DB::table('instrument')->where('is_active', false)->count())->toBe(1);
 });
