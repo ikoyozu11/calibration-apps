@@ -3,6 +3,7 @@
 use App\Authorization\ApplicationCapability;
 use App\Authorization\AuthorizesMasterDataWrites;
 use App\CalibrationSessions\CalibrationSessionHttpRead;
+use App\Livewire\Concerns\ClampsPagination;
 use App\Models\StandardMaster;
 use App\Standards\StandardMasterException;
 use App\Standards\StandardMasterWriter;
@@ -17,6 +18,7 @@ new class extends Component
 {
     use AuthorizesMasterDataWrites;
     use WithPagination;
+    use ClampsPagination;
 
     public string $search = '';
 
@@ -215,7 +217,7 @@ new class extends Component
      */
     public function standards(): LengthAwarePaginator
     {
-        return StandardMaster::on($this->readConnectionName())
+        $query = StandardMaster::on($this->readConnectionName())
             ->with([
                 'assignments' => function (HasMany $query): void {
                     $query->select([
@@ -234,7 +236,19 @@ new class extends Component
             ])
             ->whereStandardMasterMatches($this->search)
             ->orderBy('standard_code')
-            ->paginate(10);
+            ;
+
+        return $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => (clone $query)->paginate(
+                10,
+                ['*'],
+                'page',
+                $page,
+                $total,
+            ),
+            fn (): int => (clone $query)->getCountForPagination(),
+            10,
+        );
     }
 
     private function readConnectionName(): string

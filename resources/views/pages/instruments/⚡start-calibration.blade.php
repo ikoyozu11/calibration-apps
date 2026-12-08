@@ -11,11 +11,13 @@ use App\CalibrationSessions\StartCalibrationSession;
 use App\Models\Calibration;
 use App\Models\Instrument;
 use App\Models\InstrumentType;
+use App\Navigation\NavigationStateStore;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new class extends Component
@@ -25,6 +27,14 @@ new class extends Component
 
     #[Locked]
     public int $instrumentTypeId = 0;
+
+    #[Url(as: 'nav_state', nullable: true)]
+    public ?string $navigationState = null;
+
+    #[Locked]
+    public bool $navigationStateValidated = false;
+
+    public string $backUrl = '';
 
     public string $calibrationMethod = '';
 
@@ -36,6 +46,8 @@ new class extends Component
 
         $this->instrumentId = $instrument;
         $this->instrumentTypeId = $instrumentType;
+        $this->validateNavigationState();
+        $this->backUrl = $this->buildBackUrl();
         $this->instrument();
         $this->instrumentType();
         $this->blockingCalibrationId = $this->activeSessionId();
@@ -124,9 +136,14 @@ new class extends Component
             return $this->startFailure($exception->getMessage());
         }
 
+        $returnQuery = $this->calibrationDetailNavigationQuery();
+        if ($returnQuery === []) {
+            $returnQuery = ['return_tab' => 'start'];
+        }
+
         $this->redirect(route('calibrations.show', [
             'calibration' => $calibration->calibration_id,
-            'return_tab' => 'start',
+            ...$returnQuery,
         ]));
 
         return ['started' => true];
@@ -154,12 +171,50 @@ new class extends Component
 
         return $calibrationId === null ? null : (int) $calibrationId;
     }
+
+    private function buildBackUrl(): string
+    {
+        return route('calibrations.index', $this->startReturnQuery());
+    }
+
+    /**
+     * @return array{nav_state?: string, return_tab: string}
+     */
+    private function calibrationDetailNavigationQuery(): array
+    {
+        return $this->navigationStateValidated && is_string($this->navigationState) && $this->navigationState !== ''
+            ? ['nav_state' => $this->navigationState, 'return_tab' => 'start']
+            : [];
+    }
+
+    /**
+     * @return array{tab: string, worklist_state?: string}
+     */
+    private function startReturnQuery(): array
+    {
+        return $this->navigationStateValidated && is_string($this->navigationState) && $this->navigationState !== ''
+            ? ['tab' => 'start', 'worklist_state' => $this->navigationState]
+            : ['tab' => 'start'];
+    }
+
+    private function validateNavigationState(): void
+    {
+        if (! is_string($this->navigationState)
+            || app(NavigationStateStore::class)->resolve(
+                $this->navigationState,
+                NavigationStateStore::CONTEXT_WORKLIST,
+            ) === null) {
+            $this->navigationState = null;
+        }
+
+        $this->navigationStateValidated = true;
+    }
 };
 ?>
 
 <div data-start-calibration-page data-component-id="{{ $this->getId() }}" class="px-4 py-8 sm:px-6 lg:px-10">
     <div class="mx-auto flex max-w-6xl flex-col gap-6 xl:gap-8">
-        <a data-start-calibration-back href="{{ route('calibrations.index') }}" class="ui-button-outline w-fit gap-2">
+        <a data-start-calibration-back href="{{ $this->backUrl !== '' ? $this->backUrl : route('calibrations.index') }}" class="ui-button-outline w-fit gap-2">
             <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 6 9 12l6 6" /></svg>
             Back to calibrations
         </a>
@@ -183,7 +238,7 @@ new class extends Component
             <div class="px-5 py-5 sm:px-6 sm:py-6">
                 @if ($blockingCalibrationId !== null)
                     <p class="ui-error">{{ StartCalibrationException::inProgressExists()->getMessage() }}</p>
-                    <a href="{{ route('calibrations.show', $blockingCalibrationId) }}" class="ui-button-export mt-4 inline-flex">
+                    <a href="{{ route('calibrations.show', ['calibration' => $blockingCalibrationId, ...$this->calibrationDetailNavigationQuery()]) }}" class="ui-button-export mt-4 inline-flex">
                         Open Session
                     </a>
                 @else

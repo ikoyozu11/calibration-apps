@@ -1,8 +1,24 @@
 <?php
 
 use App\Authorization\ApplicationRoleName;
+use App\Navigation\NavigationStateStore;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
+
+beforeEach(function (): void {
+    $this->navigationStateTestRoot = sys_get_temp_dir()
+        .DIRECTORY_SEPARATOR.'instrumentsdesk-instrument-detail-'.bin2hex(random_bytes(8));
+
+    config([
+        'navigation_state.state_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts',
+        'navigation_state.lock_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'locks',
+    ]);
+});
+
+afterEach(function (): void {
+    File::deleteDirectory($this->navigationStateTestRoot);
+});
 
 it('renders one instrument type identity', function () {
     createInstrumentDetailTestTables();
@@ -442,6 +458,50 @@ it('shows five calibration history rows and continues on the next page', functio
         ->assertDontSee('History 6');
 });
 
+it('clamps a stale instrument calibration history page', function () {
+    createInstrumentDetailTestTables();
+
+    DB::table('instrument')->insert([
+        'instrument_id' => 3,
+        'instrument_name' => 'Sodiline',
+        'detail_location_id' => null,
+        'description' => null,
+        'created_at' => '2026-10-07 09:17:33',
+    ]);
+    DB::table('instrument_type')->insert([
+        'instrument_type_id' => 31,
+        'instrument_id' => 3,
+        'type_name' => 'Weight',
+        'description' => null,
+        'created_at' => '2026-10-07 09:17:33',
+        'asset_number' => null,
+        'serial_number' => null,
+        'max_capacity' => null,
+        'max_capacity_unit' => null,
+        'resolution' => null,
+        'resolution_unit' => null,
+        'brand' => null,
+        'model' => null,
+    ]);
+    DB::table('calibration')->insert([
+        'calibration_id' => 201,
+        'instrument_id' => 3,
+        'calibration_provider_id' => 1,
+        'calibration_number' => 'CAL-STALE-1',
+        'calibration_date' => '2026-06-01',
+        'calibration_due' => '2027-06-01',
+        'calibration_method' => 'EXTERNAL',
+        'calibration_result' => 'PASS',
+        'created_at' => '2026-06-01 09:00:00',
+        'updated_at' => '2026-06-01 09:00:00',
+    ]);
+
+    Livewire::withQueryParams(['page' => 999])
+        ->test('pages::instruments.show', ['instrument' => 3, 'instrumentType' => 31])
+        ->assertSet('paginators.page', 1)
+        ->assertSee('2026-06-01');
+});
+
 it('omits in-progress and cancelled sessions from calibration history', function () {
     createInstrumentDetailTestTables();
 
@@ -587,7 +647,75 @@ it('links each instrument name to its detail page', function () {
 
     $response = $this->get(route('instruments.index'));
 
-    $response->assertSee('href="'.route('instruments.show', 3).'"', false);
+    $response->assertSee('href="'.route('instruments.show', 3).'?nav_state=', false);
+});
+
+it('restores instrument list state from the detail back link without raw query values', function () {
+    createInstrumentDetailTestTables();
+    insertInstrumentDetailSubject();
+
+    $navigationToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_INSTRUMENTS,
+        [
+            'search' => 'Gauge',
+            'location' => '1',
+            'status' => 'inactive',
+            'per_page' => 25,
+            'page' => 3,
+        ],
+    );
+
+    Livewire::withQueryParams(['nav_state' => $navigationToken])
+        ->test('pages::instruments.show', ['instrument' => 3, 'instrumentType' => 31])
+        ->assertSee('href="'.e(route('instruments.index', ['nav_state' => $navigationToken])).'"', false)
+        ->assertDontSee('Gauge', false)
+        ->assertDontSee('return_search', false)
+        ->assertDontSee('return_location', false)
+        ->assertDontSee('return_status', false)
+        ->assertDontSee('return_per_page', false)
+        ->assertDontSee('return_page', false);
+});
+
+it('does not fork the Instruments context across repeated detail-to-back round trips', function () {
+    createInstrumentDetailTestTables();
+    insertInstrumentDetailSubject();
+
+    $navigationToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_INSTRUMENTS,
+        ['search' => 'Gauge', 'page' => 1],
+    );
+
+    foreach (range(1, 10) as $roundTrip) {
+        Livewire::withQueryParams(['nav_state' => $navigationToken])
+            ->test('pages::instruments.show', ['instrument' => 3, 'instrumentType' => 31]);
+        Livewire::withQueryParams(['nav_state' => $navigationToken])
+            ->test('pages::instruments');
+    }
+
+    $contextFiles = File::files($this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts');
+    $contexts = json_decode(File::get($contextFiles[0]->getPathname()), true, 512, JSON_THROW_ON_ERROR);
+    $instrumentContexts = array_filter(
+        $contexts,
+        static fn (array $context): bool => ($context['context'] ?? null) === NavigationStateStore::CONTEXT_INSTRUMENTS,
+    );
+
+    expect($instrumentContexts)->toHaveCount(1)
+        ->and(array_key_first($instrumentContexts))->toBe($navigationToken);
+});
+
+it('falls back to the plain Instruments route for an invalid navigation token', function () {
+    createInstrumentDetailTestTables();
+    insertInstrumentDetailSubject();
+
+    Livewire::withQueryParams([
+        'nav_state' => str_repeat('a', 64),
+        'return_search' => 'Legacy Secret',
+    ])
+        ->test('pages::instruments.show', ['instrument' => 3, 'instrumentType' => 31])
+        ->assertSee('href="'.e(route('instruments.index')).'"', false)
+        ->assertDontSee('nav_state=', false)
+        ->assertDontSee('Legacy Secret', false)
+        ->assertDontSee('return_search', false);
 });
 
 it('shows only the selected type test components in profile and point order', function () {

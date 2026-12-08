@@ -2,14 +2,17 @@
 
 use App\Authorization\ApplicationCapability;
 use App\CalibrationSessions\CalibrationSessionHttpRead;
+use App\Livewire\Concerns\ClampsPagination;
 use App\CalibrationSessions\CalibrationHttpConnection;
 use App\Authorization\AuthorizesMasterDataWrites;
+use App\Dashboard\CalibrationAnnualOverview;
 use App\Livewire\Concerns\DisplaysTestComponents;
 use App\Models\DetailLocation;
 use App\Models\Calibration;
 use App\Models\Instrument;
 use App\Models\InstrumentType;
 use App\Models\InstrumentTypeStandardAssignment;
+use App\Navigation\NavigationStateStore;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -20,6 +23,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -28,6 +32,7 @@ new class extends Component
     use AuthorizesMasterDataWrites;
     use DisplaysTestComponents;
     use WithPagination;
+    use ClampsPagination;
 
     #[Locked]
     public int $instrumentId = 0;
@@ -35,9 +40,17 @@ new class extends Component
     #[Locked]
     public ?int $instrumentTypeId = null;
 
+    #[Url(as: 'nav_state', nullable: true)]
+    public ?string $navigationState = null;
+
+    #[Locked]
+    public string $calibrationHistoryUrl = '';
+
     public bool $editingIdentity = false;
 
     public bool $editIsActive = true;
+
+    public string $instrumentBackUrl = '';
 
     public string $editInstrumentName = '';
 
@@ -70,6 +83,7 @@ new class extends Component
     public function mount(int $instrument, ?int $instrumentType = null): void
     {
         Gate::authorize(ApplicationCapability::InstrumentsView->value);
+        $this->validateNavigationState();
         $reads = app(CalibrationSessionHttpRead::class);
         $this->instrumentId = $instrument;
 
@@ -80,6 +94,7 @@ new class extends Component
                 $this->redirect(route('instruments.types.show', [
                     'instrument' => $this->instrumentId,
                     'instrumentType' => $firstType->instrument_type_id,
+                    ...$this->instrumentNavigationStateQuery(),
                 ]));
 
                 return;
@@ -90,6 +105,9 @@ new class extends Component
             $reads->instrumentType($instrumentType, $this->instrumentId);
             $this->instrumentTypeId = $instrumentType;
         }
+
+        $this->calibrationHistoryUrl = $this->buildCalibrationHistoryUrl();
+        $this->instrumentBackUrl = $this->buildInstrumentBackUrl();
 
         $this->currentInstrument();
         $this->loadTestProfiles();
@@ -358,7 +376,7 @@ new class extends Component
     #[Computed]
     public function history(): LengthAwarePaginator
     {
-        return $this->currentInstrument()->calibrations()
+        $query = $this->currentInstrument()->calibrations()
             ->completed()
             ->select([
                 'calibration_id',
@@ -369,8 +387,19 @@ new class extends Component
             ])
             ->orderByRaw('case when calibration_date is null then 1 else 0 end')
             ->orderByDesc('calibration_date')
-            ->orderByDesc('calibration_id')
-            ->paginate(5)
+            ->orderByDesc('calibration_id');
+
+        return $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => (clone $query)->paginate(
+                5,
+                ['*'],
+                'page',
+                $page,
+                $total,
+            ),
+            fn (): int => (clone $query)->getCountForPagination(),
+            5,
+        )
             ->through(fn (Calibration $calibration): array => [
                 'id' => $calibration->calibration_id,
                 'date' => $calibration->calibration_date?->format('Y-m-d') ?? '—',
@@ -522,6 +551,58 @@ new class extends Component
         return $this->loadedInstrumentType;
     }
 
+    private function buildInstrumentBackUrl(): string
+    {
+        return route('instruments.index', $this->instrumentNavigationStateQuery());
+    }
+
+    private function buildCalibrationHistoryUrl(): string
+    {
+        if ($this->instrumentTypeId === null) {
+            return route('calibrations.index', ['tab' => 'history']);
+        }
+
+        $token = app(NavigationStateStore::class)->create(
+            NavigationStateStore::CONTEXT_HISTORY,
+            [
+                'tab' => 'history',
+                'year' => CalibrationAnnualOverview::defaultYear((int) today()->year),
+                'status' => 'all',
+                'instrument_id' => $this->instrumentId,
+                'instrument_type_id' => $this->instrumentTypeId,
+                'search' => '',
+                'per_page' => 10,
+                'page' => 1,
+            ],
+        );
+
+        return route('calibrations.index', [
+            'tab' => 'history',
+            'history_state' => $token,
+        ]);
+    }
+
+    private function validateNavigationState(): void
+    {
+        if (! is_string($this->navigationState)
+            || app(NavigationStateStore::class)->resolve(
+                $this->navigationState,
+                NavigationStateStore::CONTEXT_INSTRUMENTS,
+            ) === null) {
+            $this->navigationState = null;
+        }
+    }
+
+    /**
+     * @return array{nav_state: string}
+     */
+    private function instrumentNavigationStateQuery(): array
+    {
+        return is_string($this->navigationState) && $this->navigationState !== ''
+            ? ['nav_state' => $this->navigationState]
+            : [];
+    }
+
     private function readConnectionName(): string
     {
         return app(CalibrationSessionHttpRead::class)->connectionName();
@@ -591,7 +672,7 @@ new class extends Component
     x-init="$watch('editingIdentity', (open) => $nextTick(() => open ? $refs.editIdentityName?.focus() : $refs.editIdentityButton?.focus()))"
 >
     <div class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
-        <a href="{{ route('instruments.index') }}" class="ui-button-outline w-fit gap-2" data-instrument-detail-back>
+        <a href="{{ $this->instrumentBackUrl !== '' ? $this->instrumentBackUrl : route('instruments.index') }}" class="ui-button-outline w-fit gap-2" data-instrument-detail-back>
                 <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M15 6 9 12l6 6" />
                 </svg>
@@ -807,11 +888,7 @@ new class extends Component
                 <h2 id="calibration-history-heading" class="text-base font-semibold tracking-tight text-navy">Calibration History</h2>
                 @if ($this->currentInstrumentType() !== null)
                     <a
-                        href="{{ route('calibrations.index', [
-                            'tab' => 'history',
-                            'instrument_id' => $this->instrumentId,
-                            'instrument_type_id' => $this->instrumentTypeId,
-                        ]) }}"
+                        href="{{ $calibrationHistoryUrl }}"
                         class="ui-button-export shrink-0 gap-2"
                     >
                         <svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">

@@ -47,6 +47,7 @@ use App\Models\CalibrationScope;
 use App\Models\Instrument;
 use App\Models\InstrumentType;
 use App\Models\InstrumentTypeRequirement;
+use App\Navigation\NavigationStateStore;
 use App\Models\TestPoint;
 use App\Models\TestProfileVersion;
 use App\Reports\CalibrationReport;
@@ -110,6 +111,12 @@ new class extends Component
     public string $reportBackUrl = '';
 
     public string $returnTab = 'calibrations';
+
+    #[Url(as: 'nav_state', nullable: true)]
+    public ?string $navigationState = null;
+
+    #[Locked]
+    public string $navigationContext = '';
 
     #[Url(except: 'detail', history: true)]
     public string $tab = 'detail';
@@ -255,6 +262,7 @@ new class extends Component
         $this->tab = in_array((string) request()->query('tab'), ['detail', 'certificate', 'label'], true)
             ? (string) request()->query('tab')
             : 'detail';
+        $this->validateNavigationState();
         $this->returnTab = $this->resolveReturnTab();
         if ($calibration > 0) {
             $this->loadCalibrationDetail();
@@ -4245,55 +4253,60 @@ new class extends Component
 
     private function resolveReturnTab(): string
     {
-        $requested = (string) request()->query('return_tab', request()->query('tab', ''));
-
-        if (in_array($requested, ['reports', 'history', 'start'], true)) {
-            return $requested;
-        }
-
-        return request()->has('report_year') ? 'reports' : 'calibrations';
+        return match ($this->navigationContext) {
+            NavigationStateStore::CONTEXT_REPORTS => 'reports',
+            NavigationStateStore::CONTEXT_HISTORY => 'history',
+            NavigationStateStore::CONTEXT_WORKLIST => 'start',
+            default => 'calibrations',
+        };
     }
 
     private function buildReturnUrl(?int $year = null): string
     {
-        if ($this->returnTab === 'reports') {
-            $query = [
+        $query = match ($this->navigationContext) {
+            NavigationStateStore::CONTEXT_REPORTS => [
                 'tab' => 'reports',
-                'report_year' => $year ?? (int) request()->query('report_year', 0),
-                'report_location' => (string) request()->query('report_location', ''),
-                'report_search' => (string) request()->query('report_search', ''),
-            ];
-
-            if ($query['report_year'] < 1) {
-                unset($query['report_year']);
-            }
-
-            return route('calibrations.index', $query);
-        }
-
-        if ($this->returnTab === 'history') {
-            $query = [
+                'report_state' => $this->navigationState,
+            ],
+            NavigationStateStore::CONTEXT_HISTORY => [
                 'tab' => 'history',
-                'year' => (int) request()->query('year', 0),
-                'status' => (string) request()->query('status', 'all'),
-                'search' => (string) request()->query('search', ''),
-            ];
+                'history_state' => $this->navigationState,
+            ],
+            NavigationStateStore::CONTEXT_WORKLIST => [
+                'tab' => 'start',
+                'worklist_state' => $this->navigationState,
+            ],
+            default => [],
+        };
 
-            foreach (['instrument_id', 'instrument_type_id'] as $key) {
-                $value = (int) request()->query($key, 0);
-                if ($value > 0) {
-                    $query[$key] = $value;
-                }
-            }
+        return route('calibrations.index', array_filter($query, static fn (mixed $value): bool => filled($value)));
+    }
 
-            if ($query['year'] < 1) {
-                unset($query['year']);
-            }
+    private function validateNavigationState(): void
+    {
+        $this->navigationContext = '';
 
-            return route('calibrations.index', $query);
+        if (! is_string($this->navigationState) || $this->navigationState === '') {
+            $this->navigationState = null;
+
+            return;
         }
 
-        return route('calibrations.index', $this->returnTab === 'start' ? ['tab' => 'start'] : []);
+        $store = app(NavigationStateStore::class);
+
+        foreach ([
+            NavigationStateStore::CONTEXT_REPORTS,
+            NavigationStateStore::CONTEXT_HISTORY,
+            NavigationStateStore::CONTEXT_WORKLIST,
+        ] as $context) {
+            if ($store->resolve($this->navigationState, $context) !== null) {
+                $this->navigationContext = $context;
+
+                return;
+            }
+        }
+
+        $this->navigationState = null;
     }
 
     public function returnLabel(): string

@@ -26,6 +26,7 @@ use Livewire\WithPagination;
 trait ManagesStandardAssignments
 {
     use AuthorizesMasterDataWrites;
+    use ClampsPagination;
     use WithPagination;
 
     public string $search = '';
@@ -286,11 +287,22 @@ trait ManagesStandardAssignments
             ->filter()
             ->all();
 
-        return StandardMaster::on($this->assignmentConnectionName())
+        $query = StandardMaster::on($this->assignmentConnectionName())
             ->when($assignedIds !== [], fn ($query) => $query->whereNotIn('standard_master.standard_id', $assignedIds))
             ->whereStandardMasterMatches($this->search)
-            ->orderBy('standard_master.standard_code')
-            ->paginate(10);
+            ->orderBy('standard_master.standard_code');
+
+        return $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => (clone $query)->paginate(
+                10,
+                ['*'],
+                'page',
+                $page,
+                $total,
+            ),
+            fn (): int => (clone $query)->getCountForPagination(),
+            10,
+        );
     }
 
     protected function reloadAssignments(): void

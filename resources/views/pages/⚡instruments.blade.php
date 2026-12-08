@@ -2,21 +2,38 @@
 
 use App\Authorization\ApplicationCapability;
 use App\CalibrationSessions\CalibrationSessionHttpRead;
+use App\Livewire\Concerns\ClampsPagination;
 use App\Models\DetailLocation;
 use App\Models\Instrument;
 use App\Models\InstrumentType;
 use App\Models\Location;
+use App\Navigation\NavigationStateStore;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
 new class extends Component
 {
     use WithPagination;
+    use ClampsPagination;
+
+    #[Url(as: 'nav_state', nullable: true)]
+    public ?string $navigationState = null;
+
+    #[Locked]
+    public int $navigationStateVersion = 1;
+
+    #[Locked]
+    public bool $navigationStateValidated = false;
+
+    #[Locked]
+    public bool $navigationStateOwned = false;
 
     public string $search = '';
 
@@ -26,14 +43,18 @@ new class extends Component
 
     public int $perPage = 10;
 
+    private bool $hydratingNavigationState = false;
+
     public function mount(): void
     {
         Gate::authorize(ApplicationCapability::InstrumentsView->value);
+        $this->restoreNavigationState();
     }
 
     public function updatedSearch(): void
     {
         $this->resetPage();
+        $this->syncNavigationState();
     }
 
     public function updatedPerPage(mixed $value): void
@@ -42,16 +63,26 @@ new class extends Component
 
         $this->perPage = in_array($perPage, [10, 25, 50], true) ? $perPage : 10;
         $this->resetPage();
+        $this->syncNavigationState();
     }
 
     public function updatedLocationId(): void
     {
         $this->resetPage();
+        $this->syncNavigationState();
     }
 
     public function updatedStatusFilter(): void
     {
         $this->resetPage();
+        $this->syncNavigationState();
+    }
+
+    public function updatedPaginators(mixed $page, string $pageName): void
+    {
+        if ($pageName === 'page' && ! $this->hydratingNavigationState) {
+            $this->syncNavigationState();
+        }
     }
 
     /** @return Collection<int, Location> */
@@ -116,7 +147,17 @@ new class extends Component
             ->orderBy('instrument.instrument_id')
             ->orderBy('instrument_type.instrument_type_id');
 
-        return $query->paginate($this->perPage);
+        return $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => (clone $query)->paginate(
+                $this->perPage,
+                ['*'],
+                'page',
+                $page,
+                $total,
+            ),
+            fn (): int => (clone $query)->getCountForPagination(),
+            $this->perPage,
+        );
     }
 
     /**
@@ -143,14 +184,16 @@ new class extends Component
     public function detailUrl(Instrument $instrument): string
     {
         $typeId = $instrument->getAttribute('instrument_type_id');
+        $query = $this->navigationStateQuery();
 
         if ($typeId === null) {
-            return route('instruments.show', $instrument);
+            return route('instruments.show', ['instrument' => $instrument->instrument_id, ...$query]);
         }
 
         return route('instruments.types.show', [
             'instrument' => $instrument->instrument_id,
             'instrumentType' => $typeId,
+            ...$query,
         ]);
     }
 
@@ -173,6 +216,115 @@ new class extends Component
                     Instrument::on($name)->select('detail_location_id')->whereNotNull('detail_location_id'),
                 ))
             ->count();
+    }
+
+    private function restoreNavigationState(): void
+    {
+        $this->hydratingNavigationState = true;
+        $store = app(NavigationStateStore::class);
+        $resolved = is_string($this->navigationState) && $this->navigationState !== ''
+            ? $store->resolve($this->navigationState, NavigationStateStore::CONTEXT_INSTRUMENTS)
+            : null;
+
+        if ($resolved !== null) {
+            $state = $resolved['state'];
+            $this->search = (string) $state['search'];
+            $this->locationId = $this->sanitizeLocationId($state['location']);
+            $this->statusFilter = in_array($state['status'], ['all', 'active', 'inactive'], true)
+                ? $state['status']
+                : 'all';
+            $this->perPage = in_array((int) $state['per_page'], [10, 25, 50], true)
+                ? (int) $state['per_page']
+                : 10;
+            $this->navigationStateVersion = $resolved['version'];
+            $this->setPage((int) $state['page']);
+
+            $this->navigationStateOwned = false;
+        } else {
+            $this->navigationState = null;
+            $this->search = '';
+            $this->locationId = '';
+            $this->statusFilter = 'all';
+            $this->perPage = 10;
+            $this->setPage(1);
+            $this->navigationState = $store->create(
+                NavigationStateStore::CONTEXT_INSTRUMENTS,
+                $this->navigationStatePayload(),
+            );
+            $this->navigationStateVersion = 1;
+            $this->navigationStateOwned = false;
+        }
+
+        $this->navigationStateValidated = true;
+        $this->hydratingNavigationState = false;
+    }
+
+    private function syncNavigationState(): void
+    {
+        if (! $this->navigationStateValidated || ! is_string($this->navigationState)) {
+            return;
+        }
+
+        $store = app(NavigationStateStore::class);
+        $state = $this->navigationStatePayload();
+
+        if (! $this->navigationStateOwned) {
+            $forkedToken = $store->fork($this->navigationState, NavigationStateStore::CONTEXT_INSTRUMENTS);
+
+            $this->navigationState = $forkedToken ?? $store->create(
+                NavigationStateStore::CONTEXT_INSTRUMENTS,
+                $state,
+            );
+            $this->navigationStateVersion = 1;
+            $this->navigationStateOwned = true;
+        }
+
+        if (! $store->update(
+            $this->navigationState,
+            NavigationStateStore::CONTEXT_INSTRUMENTS,
+            $state,
+            $this->navigationStateVersion,
+        )) {
+            $this->navigationState = $store->create(NavigationStateStore::CONTEXT_INSTRUMENTS, $state);
+            $this->navigationStateVersion = 1;
+
+            return;
+        }
+
+        $this->navigationStateVersion++;
+    }
+
+    /**
+     * @return array{search: string, location: string, status: string, per_page: int, page: int}
+     */
+    private function navigationStatePayload(): array
+    {
+        return [
+            'search' => trim($this->search),
+            'location' => $this->sanitizeLocationId($this->locationId),
+            'status' => in_array($this->statusFilter, ['all', 'active', 'inactive'], true)
+                ? $this->statusFilter
+                : 'all',
+            'per_page' => in_array($this->perPage, [10, 25, 50], true) ? $this->perPage : 10,
+            'page' => max(1, (int) $this->getPage()),
+        ];
+    }
+
+    /**
+     * @return array{nav_state: string}
+     */
+    private function navigationStateQuery(): array
+    {
+        return $this->navigationStateValidated && is_string($this->navigationState) && $this->navigationState !== ''
+            ? ['nav_state' => $this->navigationState]
+            : [];
+    }
+
+    private function sanitizeLocationId(mixed $value): string
+    {
+        $locationId = is_int($value) || is_string($value) ? (string) $value : '';
+
+        return ctype_digit($locationId) && (int) $locationId > 0 ? $locationId : '';
     }
 
     private function readConnectionName(): string

@@ -1,10 +1,25 @@
 <?php
 
+use App\Navigation\NavigationStateStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
+use Livewire\Livewire;
+
+beforeEach(function (): void {
+    $this->navigationStateTestRoot = sys_get_temp_dir().DIRECTORY_SEPARATOR.'instrumentsdesk-calibration-detail-'.bin2hex(random_bytes(6));
+    config([
+        'navigation_state.state_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts',
+        'navigation_state.lock_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'locks',
+    ]);
+});
+
+afterEach(function (): void {
+    File::deleteDirectory($this->navigationStateTestRoot);
+});
 
 function createCalibrationDetailTestTables(): void
 {
@@ -885,6 +900,65 @@ it('returns not found for an unknown calibration', function () {
     $response = $this->get(route('calibrations.show', 999));
 
     $response->assertNotFound();
+});
+
+it('restores report and history state from opaque calibration detail links', function () {
+    createCalibrationDetailTestTables();
+    insertCalibrationDetailInstrument();
+    insertCalibrationDetailCalibration();
+    DB::table('instrument_type')->insert([
+        'instrument_type_id' => 5,
+        'instrument_id' => 3,
+        'type_name' => 'Weight',
+        'created_at' => '2026-06-12 09:00:00',
+    ]);
+
+    $reportToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_REPORTS,
+        [
+            'year' => 2026,
+            'location' => 'Plant A',
+            'search' => 'Gauge',
+            'per_page' => 25,
+            'page' => 3,
+        ],
+    );
+
+    $reportResponse = Livewire::withQueryParams([
+        'nav_state' => $reportToken,
+    ])->test('pages::calibrations.show', [
+        'calibration' => 3,
+    ]);
+
+    $reportResponse
+        ->assertSee('href="'.e(route('calibrations.index', [
+            'tab' => 'reports',
+            'report_state' => $reportToken,
+        ])).'"', false);
+
+    $historyToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_HISTORY,
+        [
+            'tab' => 'history',
+            'year' => 2026,
+            'status' => 'completed',
+            'search' => 'Gauge',
+            'per_page' => 25,
+            'page' => 3,
+        ],
+    );
+
+    $historyResponse = Livewire::withQueryParams([
+        'nav_state' => $historyToken,
+    ])->test('pages::calibrations.show', [
+        'calibration' => 3,
+    ]);
+
+    $historyResponse
+        ->assertSee('href="'.e(route('calibrations.index', [
+            'tab' => 'history',
+            'history_state' => $historyToken,
+        ])).'"', false);
 });
 
 it('sends the instrument address to the first instrument type', function () {

@@ -4,9 +4,11 @@ use App\Authorization\ApplicationRoleName;
 use App\Dashboard\CalibrationAnnualOverview;
 use App\Dashboard\CalibrationSessionHistory;
 use App\Models\Calibration;
+use App\Navigation\NavigationStateStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 
@@ -62,6 +64,10 @@ function createSessionHistoryTables(): void
         $table->string('snapshot_model')->nullable();
         $table->string('snapshot_serial_number')->nullable();
         $table->string('snapshot_asset_number')->nullable();
+        $table->unsignedBigInteger('snapshot_location_id')->nullable();
+        $table->unsignedBigInteger('snapshot_detail_location_id')->nullable();
+        $table->string('snapshot_location_name')->nullable();
+        $table->string('snapshot_detail_location_name')->nullable();
         addCalibrationSessionColumns($table);
     });
 
@@ -80,6 +86,7 @@ function insertSessionHistoryInstrument(array $attributes): void
         'instrument_id' => $attributes['instrument_id'],
         'instrument_name' => $attributes['instrument_name'],
         'serial_number' => $attributes['serial_number'] ?? null,
+        'detail_location_id' => $attributes['detail_location_id'] ?? null,
         'created_at' => '2026-01-01 00:00:00',
     ]);
 }
@@ -115,6 +122,16 @@ function insertSessionHistoryRecord(array $attributes): void
         'calibration_date' => $attributes['calibration_date'] ?? null,
         'calibration_due' => $attributes['calibration_due'] ?? null,
         'started_by_app_user_id' => $attributes['started_by_app_user_id'] ?? null,
+        'snapshot_instrument_name' => $attributes['snapshot_instrument_name'] ?? null,
+        'snapshot_instrument_type_name' => $attributes['snapshot_instrument_type_name'] ?? null,
+        'snapshot_brand' => $attributes['snapshot_brand'] ?? null,
+        'snapshot_model' => $attributes['snapshot_model'] ?? null,
+        'snapshot_serial_number' => $attributes['snapshot_serial_number'] ?? null,
+        'snapshot_asset_number' => $attributes['snapshot_asset_number'] ?? null,
+        'snapshot_location_id' => $attributes['snapshot_location_id'] ?? null,
+        'snapshot_detail_location_id' => $attributes['snapshot_detail_location_id'] ?? null,
+        'snapshot_location_name' => $attributes['snapshot_location_name'] ?? null,
+        'snapshot_detail_location_name' => $attributes['snapshot_detail_location_name'] ?? null,
         'created_at' => $attributes['created_at'] ?? (($attributes['calibration_date'] ?? null) === null
             ? '2026-01-01 00:00:00'
             : $attributes['calibration_date'].' 00:00:00'),
@@ -124,10 +141,16 @@ function insertSessionHistoryRecord(array $attributes): void
 beforeEach(function () {
     Model::preventLazyLoading();
     $this->travelTo('2026-10-12');
+    $this->navigationStateTestRoot = sys_get_temp_dir().DIRECTORY_SEPARATOR.'instrumentsdesk-session-history-'.bin2hex(random_bytes(6));
+    config([
+        'navigation_state.state_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts',
+        'navigation_state.lock_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'locks',
+    ]);
 });
 
 afterEach(function (): void {
     Model::preventLazyLoading(false);
+    File::deleteDirectory($this->navigationStateTestRoot);
 });
 
 it('loads session history with one row per persisted session', function () {
@@ -158,12 +181,9 @@ it('loads session history with one row per persisted session', function () {
         ->assertSee('Session History')
         ->assertSee('CAL.VT0001/03/26')
         ->assertSee('CAL.VT0002/10/26')
-        ->assertSee('/calibrations/1?return_tab=history', false)
-        ->assertSee('/calibrations/2?return_tab=history', false)
+        ->assertSee('nav_state=', false)
         ->assertSee('tab=history', false)
-        ->assertSee('year=2026', false)
-        ->assertSee('status=all', false)
-        ->assertSee('search=', false)
+        ->assertDontSee('search=', false)
         ->assertSee('Start Calibration')
         ->assertDontSee('No Calibration Sessions Yet');
 });
@@ -307,6 +327,93 @@ it('searches session history by identity and calibration number', function () {
         ->assertDontSee('Sessions were deleted');
 });
 
+it('searches the eight frozen historical identity fields before live values', function () {
+    createSessionHistoryTables();
+    DB::table('location')->insert([
+        ['location_id' => 1, 'location_code' => 'LIVE', 'location_name' => 'Live Plant'],
+        ['location_id' => 2, 'location_code' => 'SNAP', 'location_name' => 'Frozen Plant'],
+    ]);
+    DB::table('detail_location')->insert([
+        ['detail_location_id' => 1, 'location_id' => 1, 'detail_location_code' => 'LIVE-BAY', 'detail_location_name' => 'Live Bay'],
+        ['detail_location_id' => 2, 'location_id' => 2, 'detail_location_code' => 'SNAP-BAY', 'detail_location_name' => 'Frozen Bay'],
+    ]);
+    insertSessionHistoryInstrument([
+        'instrument_id' => 1,
+        'instrument_name' => 'Current Instrument',
+        'serial_number' => 'CURRENT-SERIAL',
+        'detail_location_id' => 1,
+    ]);
+    insertSessionHistoryInstrument([
+        'instrument_id' => 2,
+        'instrument_name' => 'Unrelated Instrument',
+        'serial_number' => 'OTHER-SERIAL',
+        'detail_location_id' => 1,
+    ]);
+    insertSessionHistoryType([
+        'instrument_type_id' => 1,
+        'instrument_id' => 1,
+        'type_name' => 'Current Type',
+        'brand' => 'Current Brand',
+        'model' => 'Current Model',
+        'asset_number' => 'CURRENT-ASSET',
+    ]);
+    insertSessionHistoryType([
+        'instrument_type_id' => 2,
+        'instrument_id' => 2,
+        'type_name' => 'Other Type',
+    ]);
+    insertSessionHistoryRecord([
+        'calibration_id' => 1,
+        'instrument_id' => 1,
+        'instrument_type_id' => 1,
+        'calibration_number' => 'CAL.FROZEN',
+        'calibration_date' => '2026-03-01',
+        'snapshot_instrument_name' => 'Frozen Instrument',
+        'snapshot_instrument_type_name' => 'Frozen Type',
+        'snapshot_brand' => 'Frozen Brand',
+        'snapshot_model' => 'Frozen Model',
+        'snapshot_serial_number' => 'FROZEN-SERIAL',
+        'snapshot_asset_number' => 'FROZEN-ASSET',
+        'snapshot_location_id' => 2,
+        'snapshot_detail_location_id' => 2,
+        'snapshot_location_name' => 'Frozen Plant',
+        'snapshot_detail_location_name' => 'Frozen Bay',
+    ]);
+    insertSessionHistoryRecord([
+        'calibration_id' => 2,
+        'instrument_id' => 2,
+        'instrument_type_id' => 2,
+        'calibration_number' => 'CAL.OTHER',
+        'calibration_date' => '2026-03-02',
+    ]);
+
+    foreach (['frozen instrument', 'frozen brand', 'frozen type', 'frozen model', 'frozen-serial', 'frozen-asset', 'frozen plant', 'frozen bay'] as $term) {
+        $rows = CalibrationSessionHistory::paginate(
+            2026,
+            CalibrationSessionHistory::STATUS_ALL,
+            '  '.$term.'  ',
+            null,
+            null,
+            10,
+            DB::connection(),
+        );
+
+        expect($rows->pluck('calibration_id')->all())->toBe([1]);
+    }
+
+    $currentValueRows = CalibrationSessionHistory::paginate(
+        2026,
+        CalibrationSessionHistory::STATUS_ALL,
+        'Current Instrument',
+        null,
+        null,
+        10,
+        DB::connection(),
+    );
+
+    expect($currentValueRows->pluck('calibration_id')->all())->toBe([]);
+});
+
 it('paginates session history in deterministic calibration id order', function () {
     createSessionHistoryTables();
 
@@ -337,9 +444,8 @@ it('paginates session history in deterministic calibration id order', function (
         ->assertDontSee('CAL.01')
         ->call('gotoPage', 2, 'historyPage')
         ->assertSee('CAL.01')
-        ->assertSee('/calibrations/1?return_tab=history', false)
-        ->assertSee('status=completed', false)
-        ->assertSee('search=Gauge', false)
+        ->assertSee('nav_state=', false)
+        ->assertDontSee('search=Gauge', false)
         ->assertDontSee('CAL.11')
         ->assertSet('search', 'Gauge')
         ->assertSet('sessionStatus', Calibration::STATUS_COMPLETED)
@@ -347,6 +453,85 @@ it('paginates session history in deterministic calibration id order', function (
         ->set('sessionStatus', Calibration::STATUS_CANCELLED)
         ->assertSee('No Matching Calibration Sessions')
         ->assertDontSee('CAL.01')
+        ->assertDontSee('CAL.11');
+});
+
+it('restores session history state and the named paginator from the return URL', function () {
+    createSessionHistoryTables();
+
+    foreach (range(1, 11) as $id) {
+        insertSessionHistoryInstrument([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+        insertSessionHistoryType([
+            'instrument_type_id' => $id,
+            'instrument_id' => $id,
+            'type_name' => 'Weight',
+        ]);
+        insertSessionHistoryRecord([
+            'calibration_id' => $id,
+            'instrument_id' => $id,
+            'instrument_type_id' => $id,
+            'calibration_number' => sprintf('CAL.%02d', $id),
+            'calibration_date' => '2026-03-01',
+        ]);
+    }
+
+    $token = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_HISTORY,
+        [
+            'tab' => 'history',
+            'search' => 'Gauge',
+            'status' => Calibration::STATUS_COMPLETED,
+            'page' => 2,
+        ],
+    );
+
+    Livewire::withQueryParams([
+        'tab' => CalibrationAnnualOverview::TAB_HISTORY,
+        'history_state' => $token,
+    ])->test('pages::calibrations')
+        ->assertSet('search', 'Gauge')
+        ->assertSet('sessionStatus', Calibration::STATUS_COMPLETED)
+        ->assertSet('paginators.historyPage', 2)
+        ->assertSee('CAL.01')
+        ->assertDontSee('CAL.11');
+});
+
+it('clamps a stale history paginator to the last matching page', function () {
+    createSessionHistoryTables();
+
+    foreach (range(1, 11) as $id) {
+        insertSessionHistoryInstrument([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+        insertSessionHistoryType([
+            'instrument_type_id' => $id,
+            'instrument_id' => $id,
+            'type_name' => 'Weight',
+        ]);
+        insertSessionHistoryRecord([
+            'calibration_id' => $id,
+            'instrument_id' => $id,
+            'instrument_type_id' => $id,
+            'calibration_number' => sprintf('CAL.%02d', $id),
+            'calibration_date' => '2026-03-01',
+        ]);
+    }
+
+    $token = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_HISTORY,
+        ['tab' => 'history', 'search' => 'Gauge', 'page' => 99],
+    );
+
+    Livewire::withQueryParams([
+        'tab' => CalibrationAnnualOverview::TAB_HISTORY,
+        'history_state' => $token,
+    ])->test('pages::calibrations')
+        ->assertSet('paginators.historyPage', 2)
+        ->assertSee('CAL.01')
         ->assertDontSee('CAL.11');
 });
 
@@ -415,11 +600,24 @@ it('filters view-all history to the requested instrument type', function () {
         'calibration_date' => '2026-03-03',
     ]);
 
-    Livewire::test('pages::calibrations', [
+    $historyToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_HISTORY,
+        [
+            'tab' => 'history',
+            'year' => 2026,
+            'status' => 'all',
+            'instrument_id' => 3,
+            'instrument_type_id' => 31,
+            'search' => '',
+            'per_page' => 10,
+            'page' => 1,
+        ],
+    );
+
+    Livewire::withQueryParams([
         'tab' => CalibrationAnnualOverview::TAB_HISTORY,
-        'instrument_id' => 3,
-        'instrument_type_id' => 31,
-    ])
+        'history_state' => $historyToken,
+    ])->test('pages::calibrations')
         ->assertSee('CAL.WEIGHT')
         ->assertDontSee('CAL.DIAMETER')
         ->assertDontSee('CAL.OTHER');
@@ -448,23 +646,16 @@ it('shows a filtered empty state for view all without sessions', function () {
         ->assertDontSee('No Calibration Sessions Yet');
 });
 
-it('renders the instrument detail view all link with identity ids', function () {
+it('renders the instrument detail view all link with an opaque history state', function () {
     createInstrumentDetailTestTables();
     insertInstrumentDetailSubject();
 
     $this->get(route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 31]))
         ->assertSee('Calibration History')
         ->assertSee('View All')
-        ->assertSee('href="'.e(route('calibrations.index', [
-            'tab' => 'history',
-            'instrument_id' => 3,
-            'instrument_type_id' => 31,
-        ])).'"', false)
-        ->assertDontSee('href="'.e(route('calibrations.index', [
-            'tab' => 'history',
-            'instrument_id' => 3,
-            'instrument_type_id' => 32,
-        ])).'"', false);
+        ->assertSee('href="'.e(route('calibrations.index', ['tab' => 'history'])).'&amp;history_state=', false)
+        ->assertDontSee('instrument_id=', false)
+        ->assertDontSee('instrument_type_id=', false);
 });
 
 it('shows reports directly and denies session history navigation to Viewer', function () {

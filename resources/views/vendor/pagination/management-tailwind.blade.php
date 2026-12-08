@@ -15,11 +15,11 @@
             @if ($paginator->onFirstPage())
                 <span class="management-pagination-disabled" aria-disabled="true">Previous</span>
             @else
-                <a href="{{ $paginator->previousPageUrl() }}" rel="prev" aria-label="{{ __('pagination.previous') }}">Previous</a>
+                <a href="{{ $paginator->previousPageUrl() }}" wire:click.prevent="previousPage('{{ $paginator->getPageName() }}')" rel="prev" aria-label="{{ __('pagination.previous') }}">Previous</a>
             @endif
 
             @if ($paginator->hasMorePages())
-                <a href="{{ $paginator->nextPageUrl() }}" rel="next" aria-label="{{ __('pagination.next') }}">Next</a>
+                <a href="{{ $paginator->nextPageUrl() }}" wire:click.prevent="nextPage('{{ $paginator->getPageName() }}')" rel="next" aria-label="{{ __('pagination.next') }}">Next</a>
             @else
                 <span class="management-pagination-disabled" aria-disabled="true">Next</span>
             @endif

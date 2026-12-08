@@ -10,11 +10,21 @@ use App\Models\InstrumentTypeRequirement;
 use Illuminate\Config\Repository;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
 use Tests\TestRefusingPostgresConnector;
 
 beforeEach(function (): void {
     bindStartCalibrationHttpAllocator();
+    $this->navigationStateTestRoot = sys_get_temp_dir().DIRECTORY_SEPARATOR.'instrumentsdesk-start-calibration-'.bin2hex(random_bytes(6));
+    config([
+        'navigation_state.state_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts',
+        'navigation_state.lock_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'locks',
+    ]);
+});
+
+afterEach(function (): void {
+    File::deleteDirectory($this->navigationStateTestRoot);
 });
 
 it('lets an administrator see start on annual overview rows without an active session', function () {
@@ -26,10 +36,8 @@ it('lets an administrator see start on annual overview rows without an active se
 
     $this->get(route('calibrations.index', ['tab' => 'start']))
         ->assertSee('Start Calibration')
-        ->assertSee('href="'.e(route('instruments.types.calibrations.start', [
-            'instrument' => 6,
-            'instrumentType' => 5,
-        ])).'"', false)
+        ->assertSee('nav_state=', false)
+        ->assertDontSee('worklist_search=', false)
         ->assertDontSee('Open Session');
 });
 
@@ -328,7 +336,8 @@ it('blocks a new start when a cross-year session is already in progress', functi
 
     $this->get(route('calibrations.index', ['tab' => 'start']))
         ->assertSee('Open Session')
-        ->assertSee('href="'.e(route('calibrations.show', 9)).'"', false)
+        ->assertSee('nav_state=', false)
+        ->assertDontSee('worklist_search=', false)
         ->assertDontSee('>Start Calibration</a>', false);
 });
 

@@ -85,11 +85,22 @@ final class CalibrationReport
         string $search,
         int $perPage,
         string $pageName = 'reportPage',
+        ?int $page = null,
+        ?int $total = null,
     ): LengthAwarePaginator {
         $rows = self::reportQuery($connection, $year, $location, $search)
-            ->paginate($perPage, ['*'], $pageName);
+            ->paginate($perPage, ['*'], $pageName, $page, $total);
 
         return $rows->through(fn (object $row): array => self::present($row));
+    }
+
+    public static function total(
+        Connection $connection,
+        int $year,
+        string $location,
+        string $search,
+    ): int {
+        return self::reportQuery($connection, $year, $location, $search)->getCountForPagination();
     }
 
     /**
@@ -234,7 +245,7 @@ final class CalibrationReport
                 'l.location_name',
                 'dl.detail_location_name',
             ] as $column) {
-                $query->orWhereRaw("LOWER({$column}) LIKE LOWER(?)", [$like]);
+                $query->orWhereRaw("LOWER({$column}) LIKE LOWER(?) ESCAPE '\\'", [$like]);
             }
         });
     }

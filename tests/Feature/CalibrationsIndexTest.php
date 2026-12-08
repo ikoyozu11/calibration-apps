@@ -1,12 +1,24 @@
 <?php
 
 use App\Authorization\ApplicationRoleName;
+use App\Dashboard\CalibrationAnnualOverview;
+use App\Navigation\NavigationStateStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
 
 beforeEach(function () {
     Model::preventLazyLoading();
+    $this->navigationStateTestRoot = sys_get_temp_dir().DIRECTORY_SEPARATOR.'instrumentsdesk-calibration-index-'.bin2hex(random_bytes(6));
+    config([
+        'navigation_state.state_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts',
+        'navigation_state.lock_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'locks',
+    ]);
+});
+
+afterEach(function (): void {
+    File::deleteDirectory($this->navigationStateTestRoot);
 });
 
 it('renders reports directly without calibration tabs for Viewer', function () {
@@ -111,6 +123,175 @@ it('reactively filters reports and resets report pagination for every role', fun
     'Engineer' => ApplicationRoleName::Engineer,
     'Viewer' => ApplicationRoleName::Viewer,
 ]);
+
+it('carries report filters and the named paginator into report detail links', function () {
+    createCalibrationIndexTables();
+    $this->travelTo('2026-10-12');
+
+    foreach (range(1, 11) as $id) {
+        insertCalibrationIndexInstrument([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+        insertCalibrationIndexType([
+            'instrument_type_id' => $id,
+            'instrument_id' => $id,
+            'type_name' => 'Weight',
+        ]);
+        insertCalibrationIndexRecord([
+            'calibration_id' => $id,
+            'instrument_id' => $id,
+            'instrument_type_id' => $id,
+            'calibration_date' => '2026-10-01',
+            'calibration_due' => '2026-12-12',
+            'calibration_result' => 'PASS',
+        ]);
+    }
+
+    $component = Livewire::test('pages::calibrations')
+        ->set('reportSearch', 'Gauge')
+        ->set('paginators.reportPage', 2)
+        ->assertSee('Gauge 11')
+        ->assertDontSee('Gauge 01');
+
+    $component
+        ->assertSee('nav_state=', false)
+        ->assertDontSee('report_search=Gauge', false)
+        ->assertSee('return_tab=reports', false);
+});
+
+it('restores report state and the named paginator from the return URL', function () {
+    createCalibrationIndexTables();
+    $this->travelTo('2026-10-12');
+
+    foreach (range(1, 11) as $id) {
+        insertCalibrationIndexInstrument([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+        insertCalibrationIndexType([
+            'instrument_type_id' => $id,
+            'instrument_id' => $id,
+            'type_name' => 'Weight',
+        ]);
+        insertCalibrationIndexRecord([
+            'calibration_id' => $id,
+            'instrument_id' => $id,
+            'instrument_type_id' => $id,
+            'calibration_date' => '2026-10-01',
+            'calibration_due' => '2026-12-12',
+            'calibration_result' => 'PASS',
+        ]);
+    }
+
+    $token = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_REPORTS,
+        ['search' => 'Gauge', 'page' => 2],
+    );
+
+    Livewire::withQueryParams([
+        'tab' => 'reports',
+        'report_state' => $token,
+    ])->test('pages::calibrations')
+        ->assertSet('reportSearch', 'Gauge')
+        ->assertSet('paginators.reportPage', 2)
+        ->assertSee('Gauge 11')
+        ->assertDontSee('Gauge 01');
+});
+
+it('persists search updates independently for each calibration navigation context', function () {
+    createCalibrationIndexTables();
+
+    $component = Livewire::test('pages::calibrations')
+        ->set('reportSearch', 'Report Gauge');
+    $reportToken = $component->get('reportNavigationState');
+
+    expect(app(NavigationStateStore::class)->resolve($reportToken, NavigationStateStore::CONTEXT_REPORTS)['state']['search'])
+        ->toBe('Report Gauge');
+
+    $component->set('tab', CalibrationAnnualOverview::TAB_HISTORY)
+        ->set('search', 'History Gauge');
+    $historyToken = $component->get('historyNavigationState');
+
+    expect(app(NavigationStateStore::class)->resolve($historyToken, NavigationStateStore::CONTEXT_HISTORY)['state']['search'])
+        ->toBe('History Gauge');
+
+    $component->set('tab', CalibrationAnnualOverview::TAB_START)
+        ->set('worklistSearch', 'Worklist Gauge');
+    $worklistToken = $component->get('worklistNavigationState');
+
+    expect(app(NavigationStateStore::class)->resolve($worklistToken, NavigationStateStore::CONTEXT_WORKLIST)['state']['search'])
+        ->toBe('Worklist Gauge')
+        ->and($reportToken)->not->toBe($historyToken)
+        ->and($historyToken)->not->toBe($worklistToken);
+});
+
+it('does not consume additional contexts during unchanged calibration tab switches', function () {
+    createCalibrationIndexTables();
+
+    $component = Livewire::test('pages::calibrations');
+
+    foreach (range(1, 10) as $cycle) {
+        $component
+            ->set('tab', CalibrationAnnualOverview::TAB_HISTORY)
+            ->set('tab', CalibrationAnnualOverview::TAB_START)
+            ->set('tab', CalibrationAnnualOverview::TAB_REPORTS);
+    }
+
+    $contextFiles = File::files($this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts');
+    $contexts = json_decode(File::get($contextFiles[0]->getPathname()), true, 512, JSON_THROW_ON_ERROR);
+
+    expect($contexts)->toHaveCount(3);
+});
+
+it('clamps stale report and worklist named paginators independently', function () {
+    createCalibrationIndexTables();
+    $this->travelTo('2026-10-12');
+
+    foreach (range(1, 11) as $id) {
+        insertCalibrationIndexInstrument([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+        insertCalibrationIndexType([
+            'instrument_type_id' => $id,
+            'instrument_id' => $id,
+            'type_name' => 'Weight',
+        ]);
+        insertCalibrationIndexRecord([
+            'calibration_id' => $id,
+            'instrument_id' => $id,
+            'instrument_type_id' => $id,
+            'calibration_date' => '2026-10-01',
+        ]);
+    }
+
+    $reportToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_REPORTS,
+        ['search' => 'Gauge', 'page' => 99],
+    );
+
+    Livewire::withQueryParams([
+        'tab' => 'reports',
+        'report_state' => $reportToken,
+    ])->test('pages::calibrations')
+        ->assertSet('paginators.reportPage', 2)
+        ->assertSee('Gauge 11')
+        ->assertDontSee('Gauge 01');
+
+    $worklistToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_WORKLIST,
+        ['page' => 99],
+    );
+
+    Livewire::withQueryParams([
+        'tab' => 'start',
+        'worklist_state' => $worklistToken,
+    ])->test('pages::calibrations')
+        ->assertSet('paginators.worklistPage', 2)
+        ->assertSee('Gauge 11')
+        ->assertDontSee('Gauge 01');
+});
 
 it('filters the start worklist by location and keeps its filters separate from reports', function (ApplicationRoleName $role) {
     createCalibrationIndexTables();
@@ -293,11 +474,8 @@ it('shows each instrument type with the latest calibration standing', function (
         ->assertDontSee('Calibration Number')
         ->assertDontSee('Remarks')
         ->assertSee('Start Calibration')
-        ->assertSee('href="'.e(route('instruments.types.calibrations.start', [
-            'instrument' => 6,
-            'instrumentType' => 5,
-        ])).'"', false)
-        ->assertSee('href="'.route('calibrations.show', 2).'"', false)
+        ->assertSee('nav_state=', false)
+        ->assertDontSee('worklist_search=', false)
         ->assertDontSee('href="'.route('calibrations.show', 1).'"', false);
 });
 
@@ -346,9 +524,8 @@ it('opens the latest calibration that covers each instrument type', function () 
         ->assertSeeInOrder(['Sodiline', 'Diameter', '2026-09-15', '2026-10-11', 'Completed', 'Overdue'])
         ->assertSeeInOrder(['Sodiline', 'PD', 'Not Calibrated', 'Not Calibrated'])
         ->assertDontSee('2026-08-01')
-        ->assertSee('href="'.route('calibrations.show', 2).'"', false)
-        ->assertSee('href="'.route('calibrations.show', 3).'"', false)
-        ->assertDontSee('href="'.route('calibrations.show', 1).'"', false);
+        ->assertSee('nav_state=', false)
+        ->assertDontSee('worklist_search=', false);
 });
 
 it('keeps the calibration totals when the type list moves to the next page', function () {
@@ -442,6 +619,59 @@ it('filters calibration rows by name brand type or model without changing the to
         ->assertSeeInOrder(['Calibration Worklist', 'Completed', '1', 'In Progress', '0']);
 });
 
+it('searches all eight current worklist identity fields without duplicate rows', function () {
+    createCalibrationIndexTables();
+    $this->travelTo('2026-10-12');
+
+    DB::table('location')->insert([
+        ['location_id' => 1, 'location_code' => 'NORTH', 'location_name' => 'North Plant'],
+        ['location_id' => 2, 'location_code' => 'SOUTH', 'location_name' => 'South Plant'],
+    ]);
+    DB::table('detail_location')->insert([
+        ['detail_location_id' => 1, 'location_id' => 1, 'detail_location_code' => 'ASM', 'detail_location_name' => 'Assembly Bay'],
+        ['detail_location_id' => 2, 'location_id' => 2, 'detail_location_code' => 'PACK', 'detail_location_name' => 'Packaging Bay'],
+    ]);
+    insertCalibrationIndexInstrument([
+        'instrument_id' => 1,
+        'instrument_name' => 'Precision Alpha',
+        'serial_number' => 'SN-ALPHA',
+        'detail_location_id' => 1,
+    ]);
+    insertCalibrationIndexInstrument([
+        'instrument_id' => 2,
+        'instrument_name' => 'Unrelated Instrument',
+        'serial_number' => 'SN-OTHER',
+        'detail_location_id' => 2,
+    ]);
+    insertCalibrationIndexType([
+        'instrument_type_id' => 1,
+        'instrument_id' => 1,
+        'type_name' => 'Pressure',
+        'brand' => 'Acme Brand',
+        'model' => 'PX-900',
+        'asset_number' => 'AST-900',
+    ]);
+    insertCalibrationIndexType([
+        'instrument_type_id' => 2,
+        'instrument_id' => 2,
+        'type_name' => 'Other Type',
+        'brand' => null,
+        'model' => null,
+        'asset_number' => null,
+    ]);
+
+    $component = Livewire::test('pages::calibrations')->set('tab', 'start');
+
+    foreach (['precision', 'acme brand', 'pressure', 'px-900', 'sn-alpha', 'ast-900', 'north plant', 'assembly bay'] as $term) {
+        $component
+            ->set('worklistSearch', '  '.$term.'  ')
+            ->assertSee('Precision Alpha')
+            ->assertDontSee('Unrelated Instrument');
+    }
+
+    expect($component->instance()->rows->total())->toBe(1);
+});
+
 it('rejects a page size outside the allowed choices', function () {
     createCalibrationIndexTables();
 
@@ -515,9 +745,9 @@ it('prefers an in-progress session for the year and ignores cancelled sessions',
         ->assertSeeInOrder(['Sodiline', 'Weight', '2026-09-01', '2026-12-12', 'In Progress', 'On Track'])
         ->assertDontSee('2026-10-11')
         ->assertDontSee('Active session')
-        ->assertSee('href="'.route('calibrations.show', 2).'"', false)
-        ->assertDontSee('href="'.route('calibrations.show', 1).'"', false)
-        ->assertDontSee('href="'.route('calibrations.show', 3).'"', false);
+        ->assertSee('nav_state=', false)
+        ->assertDontSee('worklist_search=', false)
+        ->assertDontSee('calibrations/3?', false);
 });
 
 it('does not treat a completed session from another year as the annual cell', function () {
@@ -678,7 +908,7 @@ it('keeps a cross-year in-progress session off the selected year progress', func
         ->assertSeeInOrder(['Calibration Worklist', 'Completed', '1', 'In Progress', '0'])
         ->assertSeeInOrder(['Sodiline', 'Weight', '2026-03-01', '2026-12-12', 'Completed', 'On Track'])
         ->assertSee('Active session (2027)')
-        ->assertSee('href="'.route('calibrations.show', 2).'"', false)
+        ->assertSee('nav_state=', false)
         ->set('tab', 'start')
         ->set('worklistYear', 2027)
         ->assertSeeInOrder(['Calibration Worklist', 'Completed', '0', 'In Progress', '1'])

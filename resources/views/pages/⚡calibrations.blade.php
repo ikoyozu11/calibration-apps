@@ -6,15 +6,18 @@ use App\Dashboard\CalibrationAnnualOverview;
 use App\Dashboard\CalibrationSessionHistory;
 use App\Dashboard\CalibrationStanding;
 use App\Dashboard\InstrumentCalibrationOverview;
+use App\Livewire\Concerns\ClampsPagination;
 use App\Models\Calibration;
 use App\Models\Instrument;
 use App\Models\Location;
+use App\Navigation\NavigationStateStore;
 use App\Reports\CalibrationReport;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -22,34 +25,27 @@ use Livewire\WithPagination;
 new class extends Component
 {
     use WithPagination;
+    use ClampsPagination;
 
     #[Url]
     public string $tab = CalibrationAnnualOverview::TAB_REPORTS;
 
-    #[Url]
     public int $year = CalibrationAnnualOverview::MINIMUM_YEAR;
 
-    #[Url(as: 'status')]
     public string $sessionStatus = CalibrationSessionHistory::STATUS_ALL;
 
-    #[Url]
     public ?int $instrument_id = null;
 
-    #[Url]
     public ?int $instrument_type_id = null;
 
-    #[Url]
     public string $search = '';
 
     public int $perPage = 10;
 
-    #[Url(as: 'report_year')]
     public int $reportYear = CalibrationAnnualOverview::MINIMUM_YEAR;
 
-    #[Url(as: 'report_location')]
     public string $reportLocation = '';
 
-    #[Url(as: 'report_search')]
     public string $reportSearch = '';
 
     public int $reportPerPage = 10;
@@ -62,12 +58,49 @@ new class extends Component
 
     public int $worklistYear = CalibrationAnnualOverview::MINIMUM_YEAR;
 
-    #[Url(as: 'worklist_location')]
     public string $worklistLocation = '';
 
     public string $worklistSearch = '';
 
     public int $worklistPerPage = 10;
+
+    #[Url(as: 'report_state', nullable: true)]
+    public ?string $reportNavigationState = null;
+
+    #[Url(as: 'history_state', nullable: true)]
+    public ?string $historyNavigationState = null;
+
+    #[Url(as: 'worklist_state', nullable: true)]
+    public ?string $worklistNavigationState = null;
+
+    #[Locked]
+    public int $reportNavigationStateVersion = 1;
+
+    #[Locked]
+    public int $historyNavigationStateVersion = 1;
+
+    #[Locked]
+    public int $worklistNavigationStateVersion = 1;
+
+    #[Locked]
+    public bool $reportNavigationStateValidated = false;
+
+    #[Locked]
+    public bool $historyNavigationStateValidated = false;
+
+    #[Locked]
+    public bool $worklistNavigationStateValidated = false;
+
+    #[Locked]
+    public bool $reportNavigationStateOwned = false;
+
+    #[Locked]
+    public bool $historyNavigationStateOwned = false;
+
+    #[Locked]
+    public bool $worklistNavigationStateOwned = false;
+
+    private bool $restoringNavigationState = false;
 
     public function mount(): void
     {
@@ -93,12 +126,17 @@ new class extends Component
         );
         $this->reportYear = CalibrationReport::sanitizeYear($this->reportYear, $this->readConnection());
         $this->reportLocation = CalibrationReport::sanitizeLocation($this->reportLocation);
+        $this->perPage = in_array($this->perPage, [10, 25, 50], true) ? $this->perPage : 10;
+        $this->reportPerPage = in_array($this->reportPerPage, [10, 25, 50], true) ? $this->reportPerPage : 10;
         $this->worklistYear = CalibrationAnnualOverview::sanitizeYear(
             $this->worklistYear,
             CalibrationAnnualOverview::availableYears($this->readConnection()),
             (int) today()->year,
         );
         $this->worklistLocation = $this->sanitizeWorklistLocation($this->worklistLocation);
+        $this->worklistPerPage = in_array($this->worklistPerPage, [10, 25, 50], true) ? $this->worklistPerPage : 10;
+
+        $this->restoreNavigationStateForActiveTab();
     }
 
     public function updatedTab(mixed $value): void
@@ -125,9 +163,31 @@ new class extends Component
             $this->yearChoices(),
             (int) today()->year,
         );
-        $this->resetPage('reportPage');
-        $this->resetPage('worklistPage');
-        $this->resetPage('historyPage');
+        $this->restoringNavigationState = true;
+
+        try {
+            $this->resetPage('reportPage');
+            $this->resetPage('worklistPage');
+            $this->resetPage('historyPage');
+        } finally {
+            $this->restoringNavigationState = false;
+        }
+
+        $this->restoreNavigationStateForActiveTab();
+    }
+
+    public function updatedPaginators(mixed $page, string $pageName): void
+    {
+        if ($this->restoringNavigationState) {
+            return;
+        }
+
+        match ($pageName) {
+            'reportPage' => $this->syncNavigationState(NavigationStateStore::CONTEXT_REPORTS),
+            'historyPage' => $this->syncNavigationState(NavigationStateStore::CONTEXT_HISTORY),
+            'worklistPage' => $this->syncNavigationState(NavigationStateStore::CONTEXT_WORKLIST),
+            default => null,
+        };
     }
 
     public function updatedYear(mixed $value): void
@@ -138,29 +198,42 @@ new class extends Component
             (int) today()->year,
         );
         $this->resetPage($this->tab === CalibrationAnnualOverview::TAB_HISTORY ? 'historyPage' : 'worklistPage');
+        $this->syncNavigationState(
+            $this->tab === CalibrationAnnualOverview::TAB_HISTORY
+                ? NavigationStateStore::CONTEXT_HISTORY
+                : NavigationStateStore::CONTEXT_WORKLIST,
+        );
     }
 
     public function updatedSessionStatus(mixed $value): void
     {
         $this->sessionStatus = CalibrationSessionHistory::sanitizeStatus($value);
         $this->resetPage('historyPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_HISTORY);
     }
 
     public function updatedInstrumentId(): void
     {
         $this->instrument_id = CalibrationSessionHistory::sanitizeIdentityId($this->instrument_id);
         $this->resetPage($this->tab === CalibrationAnnualOverview::TAB_HISTORY ? 'historyPage' : 'worklistPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_HISTORY);
     }
 
     public function updatedInstrumentTypeId(): void
     {
         $this->instrument_type_id = CalibrationSessionHistory::sanitizeIdentityId($this->instrument_type_id);
         $this->resetPage($this->tab === CalibrationAnnualOverview::TAB_HISTORY ? 'historyPage' : 'worklistPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_HISTORY);
     }
 
     public function updatedSearch(): void
     {
         $this->resetPage($this->tab === CalibrationAnnualOverview::TAB_HISTORY ? 'historyPage' : 'worklistPage');
+        $this->syncNavigationState(
+            $this->tab === CalibrationAnnualOverview::TAB_HISTORY
+                ? NavigationStateStore::CONTEXT_HISTORY
+                : NavigationStateStore::CONTEXT_WORKLIST,
+        );
     }
 
     public function updatedPerPage(mixed $value): void
@@ -169,6 +242,11 @@ new class extends Component
 
         $this->perPage = in_array($perPage, [10, 25, 50], true) ? $perPage : 10;
         $this->resetPage($this->tab === CalibrationAnnualOverview::TAB_HISTORY ? 'historyPage' : 'worklistPage');
+        $this->syncNavigationState(
+            $this->tab === CalibrationAnnualOverview::TAB_HISTORY
+                ? NavigationStateStore::CONTEXT_HISTORY
+                : NavigationStateStore::CONTEXT_WORKLIST,
+        );
     }
 
     public function updatedWorklistYear(mixed $value): void
@@ -179,17 +257,20 @@ new class extends Component
             (int) today()->year,
         );
         $this->resetPage('worklistPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_WORKLIST);
     }
 
     public function updatedWorklistSearch(): void
     {
         $this->resetPage('worklistPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_WORKLIST);
     }
 
     public function updatedWorklistLocation(mixed $value): void
     {
         $this->worklistLocation = $this->sanitizeWorklistLocation($value);
         $this->resetPage('worklistPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_WORKLIST);
     }
 
     public function updatedWorklistPerPage(mixed $value): void
@@ -198,6 +279,7 @@ new class extends Component
 
         $this->worklistPerPage = in_array($perPage, [10, 25, 50], true) ? $perPage : 10;
         $this->resetPage('worklistPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_WORKLIST);
     }
 
     public function clearWorklistFilters(): void
@@ -211,6 +293,7 @@ new class extends Component
         $this->worklistSearch = '';
         $this->worklistPerPage = 10;
         $this->resetPage('worklistPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_WORKLIST);
     }
 
     public function updatedReportYear(mixed $value): void
@@ -218,17 +301,20 @@ new class extends Component
         $this->reportYear = CalibrationReport::sanitizeYear($value, $this->readConnection());
         $this->reportLocation = '';
         $this->resetPage('reportPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_REPORTS);
     }
 
     public function updatedReportLocation(mixed $value): void
     {
         $this->reportLocation = CalibrationReport::sanitizeLocation($value);
         $this->resetPage('reportPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_REPORTS);
     }
 
     public function updatedReportSearch(): void
     {
         $this->resetPage('reportPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_REPORTS);
     }
 
     public function updatedReportPerPage(mixed $value): void
@@ -237,6 +323,7 @@ new class extends Component
 
         $this->reportPerPage = in_array($perPage, [10, 25, 50], true) ? $perPage : 10;
         $this->resetPage('reportPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_REPORTS);
     }
 
     public function clearReportFilters(): void
@@ -245,6 +332,7 @@ new class extends Component
         $this->reportLocation = '';
         $this->reportSearch = '';
         $this->resetPage('reportPage');
+        $this->syncNavigationState(NavigationStateStore::CONTEXT_REPORTS);
     }
 
     public function openExportModal(): void
@@ -329,11 +417,23 @@ new class extends Component
     #[Computed]
     public function reportRows(): LengthAwarePaginator
     {
-        return CalibrationReport::paginate(
-            $this->readConnection(),
-            $this->reportYear,
-            $this->reportLocation,
-            $this->reportSearch,
+        return $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => CalibrationReport::paginate(
+                $this->readConnection(),
+                $this->reportYear,
+                $this->reportLocation,
+                $this->reportSearch,
+                $this->reportPerPage,
+                'reportPage',
+                $page,
+                $total,
+            ),
+            fn (): int => CalibrationReport::total(
+                $this->readConnection(),
+                $this->reportYear,
+                $this->reportLocation,
+                $this->reportSearch,
+            ),
             $this->reportPerPage,
             'reportPage',
         );
@@ -345,33 +445,33 @@ new class extends Component
     #[Computed]
     public function sessions(): LengthAwarePaginator
     {
-        $sessions = CalibrationSessionHistory::paginate(
-            $this->year,
-            $this->sessionStatus,
-            $this->search,
-            $this->instrument_id,
-            $this->instrument_type_id,
+        $sessions = $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => CalibrationSessionHistory::paginate(
+                $this->year,
+                $this->sessionStatus,
+                $this->search,
+                $this->instrument_id,
+                $this->instrument_type_id,
+                $this->perPage,
+                $this->readConnection(),
+                'historyPage',
+                $page,
+                $total,
+            ),
+            fn (): int => CalibrationSessionHistory::total(
+                $this->year,
+                $this->sessionStatus,
+                $this->search,
+                $this->instrument_id,
+                $this->instrument_type_id,
+                $this->readConnection(),
+            ),
             $this->perPage,
-            $this->readConnection(),
             'historyPage',
         );
 
         return $sessions->through(function (array $session): array {
-            $query = [
-                'return_tab' => 'history',
-                'tab' => 'history',
-                'year' => $this->year,
-                'status' => $this->sessionStatus,
-                'search' => $this->search,
-            ];
-
-            if ($this->instrument_id !== null) {
-                $query['instrument_id'] = $this->instrument_id;
-            }
-
-            if ($this->instrument_type_id !== null) {
-                $query['instrument_type_id'] = $this->instrument_type_id;
-            }
+            $query = $this->navigationDetailQuery(NavigationStateStore::CONTEXT_HISTORY);
 
             $session['detail_url'] = route('calibrations.show', [
                 'calibration' => $session['calibration_id'],
@@ -397,7 +497,7 @@ new class extends Component
     #[Computed]
     public function rows(): LengthAwarePaginator
     {
-        $instruments = Instrument::on($this->readConnectionName())
+        $query = Instrument::on($this->readConnectionName())
             ->select([
                 'instrument.instrument_id',
                 'instrument.instrument_name',
@@ -416,8 +516,20 @@ new class extends Component
             ->when($this->worklistLocation !== '', fn (EloquentBuilder $query): EloquentBuilder => $query->where('location.location_name', $this->worklistLocation))
             ->whereIdentityMatches($this->worklistSearch)
             ->orderBy('instrument.instrument_id')
-            ->orderBy('instrument_type.instrument_type_id')
-            ->paginate($this->worklistPerPage, ['*'], 'worklistPage');
+            ->orderBy('instrument_type.instrument_type_id');
+
+        $instruments = $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => (clone $query)->paginate(
+                $this->worklistPerPage,
+                ['*'],
+                'worklistPage',
+                $page,
+                $total,
+            ),
+            fn (): int => (clone $query)->getCountForPagination(),
+            $this->worklistPerPage,
+            'worklistPage',
+        );
 
         $typeIds = $instruments->getCollection()
             ->pluck('instrument_type_id')
@@ -465,12 +577,13 @@ new class extends Component
                 'start_url' => $canStart ? route('instruments.types.calibrations.start', [
                     'instrument' => $instrumentId,
                     'instrumentType' => $resolvedTypeId,
+                    ...$this->navigationDetailQuery(NavigationStateStore::CONTEXT_WORKLIST),
                 ]) : null,
                  'active_url' => $activeSession === null
                      ? null
                      : route('calibrations.show', [
                          'calibration' => $activeSession->calibration_id,
-                         'return_tab' => 'start',
+                         ...$this->navigationDetailQuery(NavigationStateStore::CONTEXT_WORKLIST),
                      ]),
             ];
         });
@@ -479,6 +592,365 @@ new class extends Component
     private function display(mixed $value): string
     {
         return filled($value) ? (string) $value : '—';
+    }
+
+    /**
+     * @return array{nav_state?: string, return_tab: string, tab: string}
+     */
+    public function navigationDetailQuery(string $context): array
+    {
+        $tab = match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => 'reports',
+            NavigationStateStore::CONTEXT_HISTORY => 'history',
+            NavigationStateStore::CONTEXT_WORKLIST => 'start',
+            default => throw new \InvalidArgumentException('Unsupported calibration navigation context.'),
+        };
+
+        $query = [
+            'return_tab' => $tab,
+            'tab' => $tab,
+        ];
+
+        $token = $this->navigationToken($context);
+
+        if ($this->navigationStateIsValidated($context) && is_string($token) && $token !== '') {
+            $query['nav_state'] = $token;
+        }
+
+        return $query;
+    }
+
+    private function restoreNavigationStateForActiveTab(): void
+    {
+        match ($this->tab) {
+            CalibrationAnnualOverview::TAB_HISTORY => $this->restoreHistoryNavigationState(),
+            CalibrationAnnualOverview::TAB_START => $this->restoreWorklistNavigationState(),
+            default => $this->restoreReportNavigationState(),
+        };
+    }
+
+    private function restoreReportNavigationState(): void
+    {
+        if ($this->reportNavigationStateValidated) {
+            return;
+        }
+
+        $this->restoringNavigationState = true;
+
+        try {
+            $store = app(NavigationStateStore::class);
+            $resolved = is_string($this->reportNavigationState) && $this->reportNavigationState !== ''
+                ? $store->resolve($this->reportNavigationState, NavigationStateStore::CONTEXT_REPORTS)
+                : null;
+
+            if ($resolved !== null) {
+                $state = $resolved['state'];
+                $this->reportYear = CalibrationReport::sanitizeYear($state['year'], $this->readConnection());
+                $this->reportLocation = CalibrationReport::sanitizeLocation($state['location']);
+                $this->reportSearch = (string) $state['search'];
+                $this->reportPerPage = in_array((int) $state['per_page'], [10, 25, 50], true)
+                    ? (int) $state['per_page']
+                    : 10;
+                $this->setPage((int) $state['page'], 'reportPage');
+                $this->reportNavigationStateOwned = false;
+            } else {
+                $this->resetReportNavigationState();
+                $this->reportNavigationState = $store->create(
+                    NavigationStateStore::CONTEXT_REPORTS,
+                    $this->reportNavigationPayload(),
+                );
+                $this->reportNavigationStateOwned = false;
+            }
+
+            $this->reportNavigationStateVersion = 1;
+            $this->reportNavigationStateValidated = true;
+        } finally {
+            $this->restoringNavigationState = false;
+        }
+    }
+
+    private function restoreHistoryNavigationState(): void
+    {
+        if ($this->historyNavigationStateValidated) {
+            return;
+        }
+
+        $this->restoringNavigationState = true;
+
+        try {
+            $store = app(NavigationStateStore::class);
+            $resolved = is_string($this->historyNavigationState) && $this->historyNavigationState !== ''
+                ? $store->resolve($this->historyNavigationState, NavigationStateStore::CONTEXT_HISTORY)
+                : null;
+
+            if ($resolved !== null) {
+                $state = $resolved['state'];
+                $this->year = CalibrationAnnualOverview::sanitizeYear(
+                    $state['year'],
+                    $this->yearChoices(),
+                    (int) today()->year,
+                );
+                $this->sessionStatus = CalibrationSessionHistory::sanitizeStatus($state['status']);
+                $this->instrument_id = CalibrationSessionHistory::sanitizeIdentityId($state['instrument_id']);
+                $this->instrument_type_id = CalibrationSessionHistory::sanitizeIdentityId($state['instrument_type_id']);
+                $this->search = (string) $state['search'];
+                $this->perPage = in_array((int) $state['per_page'], [10, 25, 50], true)
+                    ? (int) $state['per_page']
+                    : 10;
+                $this->setPage((int) $state['page'], 'historyPage');
+                $this->historyNavigationStateOwned = false;
+            } else {
+                $this->resetHistoryNavigationState();
+                $this->historyNavigationState = $store->create(
+                    NavigationStateStore::CONTEXT_HISTORY,
+                    $this->historyNavigationPayload(),
+                );
+                $this->historyNavigationStateOwned = false;
+            }
+
+            $this->historyNavigationStateVersion = 1;
+            $this->historyNavigationStateValidated = true;
+        } finally {
+            $this->restoringNavigationState = false;
+        }
+    }
+
+    private function restoreWorklistNavigationState(): void
+    {
+        if ($this->worklistNavigationStateValidated) {
+            return;
+        }
+
+        $this->restoringNavigationState = true;
+
+        try {
+            $store = app(NavigationStateStore::class);
+            $resolved = is_string($this->worklistNavigationState) && $this->worklistNavigationState !== ''
+                ? $store->resolve($this->worklistNavigationState, NavigationStateStore::CONTEXT_WORKLIST)
+                : null;
+
+            if ($resolved !== null) {
+                $state = $resolved['state'];
+                $this->worklistYear = CalibrationAnnualOverview::sanitizeYear(
+                    $state['year'],
+                    CalibrationAnnualOverview::availableYears($this->readConnection()),
+                    (int) today()->year,
+                );
+                $this->worklistLocation = $this->sanitizeWorklistLocation($state['location']);
+                $this->worklistSearch = (string) $state['search'];
+                $this->worklistPerPage = in_array((int) $state['per_page'], [10, 25, 50], true)
+                    ? (int) $state['per_page']
+                    : 10;
+                $this->setPage((int) $state['page'], 'worklistPage');
+                $this->worklistNavigationStateOwned = false;
+            } else {
+                $this->resetWorklistNavigationState();
+                $this->worklistNavigationState = $store->create(
+                    NavigationStateStore::CONTEXT_WORKLIST,
+                    $this->worklistNavigationPayload(),
+                );
+                $this->worklistNavigationStateOwned = false;
+            }
+
+            $this->worklistNavigationStateVersion = 1;
+            $this->worklistNavigationStateValidated = true;
+        } finally {
+            $this->restoringNavigationState = false;
+        }
+    }
+
+    private function syncNavigationState(string $context): void
+    {
+        if (! $this->navigationStateIsValidated($context)) {
+            return;
+        }
+
+        $token = $this->navigationToken($context);
+
+        if (! is_string($token) || $token === '') {
+            return;
+        }
+
+        $store = app(NavigationStateStore::class);
+        $state = match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationPayload(),
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationPayload(),
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationPayload(),
+            default => throw new \InvalidArgumentException('Unsupported calibration navigation context.'),
+        };
+
+        if (! $this->navigationStateOwned($context)) {
+            $forkedToken = $store->fork($token, $context);
+
+            $this->setNavigationToken($context, $forkedToken ?? $store->create($context, $state));
+            $this->setNavigationStateVersion($context, 1);
+            $this->setNavigationStateOwned($context, true);
+        }
+
+        $token = $this->navigationToken($context);
+        $version = $this->navigationStateVersion($context);
+
+        if (! $store->update($token, $context, $state, $version)) {
+            $this->setNavigationToken($context, $store->create($context, $state));
+            $this->setNavigationStateVersion($context, 1);
+
+            return;
+        }
+
+        $this->setNavigationStateVersion($context, $version + 1);
+    }
+
+    /**
+     * @return array{year: int, location: string, search: string, per_page: int, page: int}
+     */
+    private function reportNavigationPayload(): array
+    {
+        return [
+            'year' => $this->reportYear,
+            'location' => $this->reportLocation,
+            'search' => trim($this->reportSearch),
+            'per_page' => $this->reportPerPage,
+            'page' => max(1, $this->getPage('reportPage')),
+        ];
+    }
+
+    /**
+     * @return array{tab: string, year: int, status: string, instrument_id: int|null, instrument_type_id: int|null, search: string, per_page: int, page: int}
+     */
+    private function historyNavigationPayload(): array
+    {
+        return [
+            'tab' => 'history',
+            'year' => $this->year,
+            'status' => $this->sessionStatus,
+            'instrument_id' => $this->instrument_id,
+            'instrument_type_id' => $this->instrument_type_id,
+            'search' => trim($this->search),
+            'per_page' => $this->perPage,
+            'page' => max(1, $this->getPage('historyPage')),
+        ];
+    }
+
+    /**
+     * @return array{tab: string, year: int, location: string, search: string, per_page: int, page: int}
+     */
+    private function worklistNavigationPayload(): array
+    {
+        return [
+            'tab' => 'start',
+            'year' => $this->worklistYear,
+            'location' => $this->worklistLocation,
+            'search' => trim($this->worklistSearch),
+            'per_page' => $this->worklistPerPage,
+            'page' => max(1, $this->getPage('worklistPage')),
+        ];
+    }
+
+    private function resetReportNavigationState(): void
+    {
+        $this->reportYear = CalibrationReport::sanitizeYear(CalibrationAnnualOverview::MINIMUM_YEAR, $this->readConnection());
+        $this->reportLocation = '';
+        $this->reportSearch = '';
+        $this->reportPerPage = 10;
+        $this->setPage(1, 'reportPage');
+    }
+
+    private function resetHistoryNavigationState(): void
+    {
+        $this->year = CalibrationAnnualOverview::sanitizeYear(
+            CalibrationAnnualOverview::MINIMUM_YEAR,
+            $this->yearChoices(),
+            (int) today()->year,
+        );
+        $this->sessionStatus = CalibrationSessionHistory::STATUS_ALL;
+        $this->instrument_id = null;
+        $this->instrument_type_id = null;
+        $this->search = '';
+        $this->perPage = 10;
+        $this->setPage(1, 'historyPage');
+    }
+
+    private function resetWorklistNavigationState(): void
+    {
+        $this->worklistYear = CalibrationAnnualOverview::sanitizeYear(
+            CalibrationAnnualOverview::MINIMUM_YEAR,
+            CalibrationAnnualOverview::availableYears($this->readConnection()),
+            (int) today()->year,
+        );
+        $this->worklistLocation = '';
+        $this->worklistSearch = '';
+        $this->worklistPerPage = 10;
+        $this->setPage(1, 'worklistPage');
+    }
+
+    private function navigationToken(string $context): ?string
+    {
+        return match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationState,
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationState,
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationState,
+            default => null,
+        };
+    }
+
+    private function setNavigationToken(string $context, string $token): void
+    {
+        match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationState = $token,
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationState = $token,
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationState = $token,
+            default => throw new \InvalidArgumentException('Unsupported calibration navigation context.'),
+        };
+    }
+
+    private function navigationStateVersion(string $context): int
+    {
+        return match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationStateVersion,
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationStateVersion,
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationStateVersion,
+            default => 1,
+        };
+    }
+
+    private function setNavigationStateVersion(string $context, int $version): void
+    {
+        match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationStateVersion = $version,
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationStateVersion = $version,
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationStateVersion = $version,
+            default => throw new \InvalidArgumentException('Unsupported calibration navigation context.'),
+        };
+    }
+
+    private function navigationStateIsValidated(string $context): bool
+    {
+        return match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationStateValidated,
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationStateValidated,
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationStateValidated,
+            default => false,
+        };
+    }
+
+    private function navigationStateOwned(string $context): bool
+    {
+        return match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationStateOwned,
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationStateOwned,
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationStateOwned,
+            default => throw new \InvalidArgumentException('Unsupported calibration navigation context.'),
+        };
+    }
+
+    private function setNavigationStateOwned(string $context, bool $owned): void
+    {
+        match ($context) {
+            NavigationStateStore::CONTEXT_REPORTS => $this->reportNavigationStateOwned = $owned,
+            NavigationStateStore::CONTEXT_HISTORY => $this->historyNavigationStateOwned = $owned,
+            NavigationStateStore::CONTEXT_WORKLIST => $this->worklistNavigationStateOwned = $owned,
+            default => throw new \InvalidArgumentException('Unsupported calibration navigation context.'),
+        };
     }
 
     private function sanitizeWorklistLocation(mixed $location): string
@@ -809,7 +1281,7 @@ new class extends Component
                                             @if ($row['calibration_id'] === null)
                                                 {{ $row['name'] }}
                                             @else
-                                                <a href="{{ route('calibrations.show', $row['calibration_id']) }}" class="text-navy underline-offset-2 hover:text-brand hover:underline focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2">
+                                                <a href="{{ route('calibrations.show', ['calibration' => $row['calibration_id'], ...$this->navigationDetailQuery(NavigationStateStore::CONTEXT_WORKLIST)]) }}" class="text-navy underline-offset-2 hover:text-brand hover:underline focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2">
                                                     {{ $row['name'] }}
                                                 </a>
                                             @endif
@@ -829,7 +1301,7 @@ new class extends Component
                                                         @if ($row['active_id'] === null)
                                                             Active session ({{ $row['active_year'] }})
                                                         @else
-                                                            <a href="{{ route('calibrations.show', $row['active_id']) }}" class="text-navy/70 underline-offset-2 hover:text-brand hover:underline focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2">
+                                                            <a href="{{ route('calibrations.show', ['calibration' => $row['active_id'], ...$this->navigationDetailQuery(NavigationStateStore::CONTEXT_WORKLIST)]) }}" class="text-navy/70 underline-offset-2 hover:text-brand hover:underline focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2">
                                                                 Active session ({{ $row['active_year'] }})
                                                             </a>
                                                         @endif

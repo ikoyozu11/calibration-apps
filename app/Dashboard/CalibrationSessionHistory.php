@@ -63,11 +63,56 @@ final class CalibrationSessionHistory
         int $perPage,
         Connection $connection,
         string $pageName = 'page',
+        ?int $page = null,
+        ?int $total = null,
     ): LengthAwarePaginator {
+        return self::query(
+            $year,
+            $status,
+            $search,
+            $instrumentId,
+            $instrumentTypeId,
+            $connection,
+        )
+            ->paginate($perPage, ['*'], $pageName, $page, $total)
+            ->through(fn (Calibration $calibration): array => self::present($calibration));
+    }
+
+    public static function total(
+        int $year,
+        string $status,
+        string $search,
+        ?int $instrumentId,
+        ?int $instrumentTypeId,
+        Connection $connection,
+    ): int {
+        return self::query(
+            $year,
+            $status,
+            $search,
+            $instrumentId,
+            $instrumentTypeId,
+            $connection,
+        )->getCountForPagination();
+    }
+
+    /**
+     * @return Builder<Calibration>
+     */
+    private static function query(
+        int $year,
+        string $status,
+        string $search,
+        ?int $instrumentId,
+        ?int $instrumentTypeId,
+        Connection $connection,
+    ): Builder {
         $query = self::calibrations($connection)
             ->select('calibration.*')
             ->leftJoin('instrument', 'instrument.instrument_id', '=', 'calibration.instrument_id')
             ->leftJoin('instrument_type', 'instrument_type.instrument_type_id', '=', 'calibration.instrument_type_id')
+            ->leftJoin('detail_location', 'detail_location.detail_location_id', '=', 'instrument.detail_location_id')
+            ->leftJoin('location', 'location.location_id', '=', 'detail_location.location_id')
             ->addSelect([
                 'instrument.instrument_name as live_instrument_name',
                 'instrument.serial_number as live_serial_number',
@@ -89,9 +134,7 @@ final class CalibrationSessionHistory
         }
 
         return $query
-            ->orderByDesc('calibration.calibration_id')
-            ->paginate($perPage, ['*'], $pageName)
-            ->through(fn (Calibration $calibration): array => self::present($calibration));
+            ->orderByDesc('calibration.calibration_id');
     }
 
     /**
@@ -205,11 +248,14 @@ final class CalibrationSessionHistory
         $like = $query->getConnection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
         $pattern = '%'.addcslashes($needle, '\\%_').'%';
         $columns = [
-            'instrument.instrument_name',
-            'instrument.serial_number',
-            'instrument_type.brand',
-            'instrument_type.type_name',
-            'instrument_type.model',
+            self::historicalSearchColumn($connection, 'snapshot_instrument_name', 'instrument.instrument_name'),
+            self::historicalSearchColumn($connection, 'snapshot_brand', 'instrument_type.brand'),
+            self::historicalSearchColumn($connection, 'snapshot_instrument_type_name', 'instrument_type.type_name'),
+            self::historicalSearchColumn($connection, 'snapshot_model', 'instrument_type.model'),
+            self::historicalSearchColumn($connection, 'snapshot_serial_number', 'instrument.serial_number'),
+            self::historicalSearchColumn($connection, 'snapshot_asset_number', 'instrument_type.asset_number'),
+            self::historicalSearchColumn($connection, 'snapshot_location_name', 'location.location_name'),
+            self::historicalSearchColumn($connection, 'snapshot_detail_location_name', 'detail_location.detail_location_name'),
             'instrument_type.serial_number',
         ];
 
@@ -329,6 +375,15 @@ final class CalibrationSessionHistory
     {
         return Schema::connection(self::connectionName($connection))
             ->hasColumn((new Calibration)->getTable(), $column);
+    }
+
+    private static function historicalSearchColumn(Connection $connection, string $snapshotColumn, string $liveColumn): string
+    {
+        if (! self::hasColumn($connection, $snapshotColumn)) {
+            return $liveColumn;
+        }
+
+        return "COALESCE(calibration.{$snapshotColumn}, {$liveColumn})";
     }
 
     /**

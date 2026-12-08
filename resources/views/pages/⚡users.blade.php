@@ -4,6 +4,7 @@ use App\Authorization\ApplicationCapability;
 use App\Authorization\ApplicationRoleName;
 use App\CalibrationSessions\CalibrationHttpConnection;
 use App\Authorization\ManageApplicationUsers;
+use App\Livewire\Concerns\ClampsPagination;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Gate;
@@ -13,6 +14,7 @@ use Livewire\WithPagination;
 new class extends Component
 {
     use WithPagination;
+    use ClampsPagination;
 
     public string $search = '';
 
@@ -238,7 +240,19 @@ new class extends Component
             });
         }
 
-        return $query->orderBy('users.name')->paginate(10);
+        $query->orderBy('users.name');
+
+        return $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => (clone $query)->paginate(
+                10,
+                ['*'],
+                'page',
+                $page,
+                $total,
+            ),
+            fn (): int => (clone $query)->getCountForPagination(),
+            10,
+        );
     }
 
     /**

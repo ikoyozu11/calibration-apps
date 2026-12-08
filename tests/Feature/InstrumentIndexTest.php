@@ -1,9 +1,11 @@
 <?php
 
 use App\Authorization\ApplicationRoleName;
+use App\Navigation\NavigationStateStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
 
@@ -57,6 +59,18 @@ function insertInstrumentIndexRow(array $attributes): void
 
 beforeEach(function () {
     Model::preventLazyLoading();
+
+    $this->navigationStateTestRoot = sys_get_temp_dir()
+        .DIRECTORY_SEPARATOR.'instrumentsdesk-instrument-index-'.bin2hex(random_bytes(8));
+
+    config([
+        'navigation_state.state_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts',
+        'navigation_state.lock_path' => $this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'locks',
+    ]);
+});
+
+afterEach(function (): void {
+    File::deleteDirectory($this->navigationStateTestRoot);
 });
 
 it('shows one instrument row with its type serial asset and location', function () {
@@ -99,7 +113,7 @@ it('shows one instrument row with its type serial asset and location', function 
         'Detail Location',
     ]);
     $response->assertSeeInOrder(['Sodiline', 'Sodim', 'Weight', 'PDV - PD', 'WEIGHT-001', 'ASSET-9', 'Plant A', 'Line 2']);
-    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 1]).'"', false);
+    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 1]).'?nav_state=', false);
     $response->assertDontSee('Calibration History');
 });
 
@@ -163,9 +177,9 @@ it('shows a separate row for every type even when one serial is shared', functio
         'Sodiline', 'Diameter', 'ONLY-SERIAL', 'ASSET-2',
         'Sodiline', 'PD', 'ONLY-SERIAL', 'ASSET-3',
     ]);
-    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 1]).'"', false);
-    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 2]).'"', false);
-    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 3]).'"', false);
+    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 1]).'?nav_state=', false);
+    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 2]).'?nav_state=', false);
+    $response->assertSee('href="'.route('instruments.types.show', ['instrument' => 3, 'instrumentType' => 3]).'?nav_state=', false);
 });
 
 it('pages each instrument type as its own row', function () {
@@ -220,6 +234,254 @@ it('shows ten instruments per page and the rest on the next page', function () {
     $component->assertSee('Gauge 11');
     $component->assertSee('Gauge 12');
     $component->assertDontSee('Gauge 01');
+});
+
+it('keeps the instrument search applied when navigating to another page', function () {
+    createInstrumentIndexTables();
+
+    foreach (range(1, 12) as $id) {
+        insertInstrumentIndexRow([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+    }
+
+    insertInstrumentIndexRow([
+        'instrument_id' => 13,
+        'instrument_name' => 'Micrometer 01',
+    ]);
+
+    $component = Livewire::test('pages::instruments')
+        ->set('search', 'Gauge')
+        ->assertSet('search', 'Gauge')
+        ->assertSee('Gauge 01')
+        ->assertSee('Gauge 10')
+        ->assertDontSee('Gauge 11')
+        ->assertDontSee('Micrometer 01')
+        ->call('gotoPage', 2)
+        ->assertSet('search', 'Gauge')
+        ->assertSee('Gauge 11')
+        ->assertSee('Gauge 12')
+        ->assertDontSee('Gauge 01')
+        ->assertDontSee('Micrometer 01');
+
+    $component->assertSee("wire:click.prevent=\"previousPage('page')\"", false);
+});
+
+it('clamps stale, malformed, and non-positive instrument pages safely', function () {
+    createInstrumentIndexTables();
+
+    foreach (range(1, 11) as $id) {
+        insertInstrumentIndexRow([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+    }
+
+    $navigationToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_INSTRUMENTS,
+        ['page' => 99],
+    );
+
+    foreach ([0, -4, 'not-a-page'] as $page) {
+        Livewire::withQueryParams(['page' => $page])
+            ->test('pages::instruments')
+            ->assertSet('paginators.page', 1)
+            ->assertSee('Gauge 01');
+    }
+
+    Livewire::withQueryParams(['nav_state' => $navigationToken])
+        ->test('pages::instruments')
+        ->assertSet('paginators.page', 2)
+        ->assertSee('Gauge 11');
+});
+
+it('restores instrument list state from an opaque navigation token without forking on mount', function () {
+    createInstrumentIndexTables();
+    DB::table('location')->insert(['location_id' => 1, 'location_name' => 'Plant A']);
+    DB::table('detail_location')->insert([
+        'detail_location_id' => 10,
+        'location_id' => 1,
+        'detail_location_name' => 'Line 1',
+    ]);
+
+    foreach (range(1, 12) as $id) {
+        insertInstrumentIndexRow([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+            'detail_location_id' => 10,
+        ]);
+    }
+
+    insertInstrumentIndexRow([
+        'instrument_id' => 13,
+        'instrument_name' => 'Micrometer 01',
+        'detail_location_id' => 10,
+    ]);
+
+    $navigationToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_INSTRUMENTS,
+        [
+            'search' => 'Gauge',
+            'location' => '1',
+            'status' => 'active',
+            'per_page' => 10,
+            'page' => 2,
+        ],
+    );
+
+    $component = Livewire::withQueryParams(['nav_state' => $navigationToken])
+        ->test('pages::instruments');
+
+    $component
+        ->assertSet('search', 'Gauge')
+        ->assertSet('locationId', '1')
+        ->assertSet('statusFilter', 'active')
+        ->assertSet('perPage', 10)
+        ->assertSet('paginators.page', 2)
+        ->assertSee('Gauge 11')
+        ->assertSee('Gauge 12')
+        ->assertDontSee('Gauge 01')
+        ->assertDontSee('Micrometer 01');
+
+    expect($component->get('navigationState'))
+        ->toMatch('/\A[a-f0-9]{64}\z/D')
+        ->toBe($navigationToken);
+    expect($component->effects['url']['nav_state'] ?? null)->toBeNull();
+});
+
+it('does not consume additional contexts across unchanged instrument refreshes', function () {
+    createInstrumentIndexTables();
+
+    $navigationToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_INSTRUMENTS,
+        ['search' => 'Gauge'],
+    );
+
+    foreach (range(1, 20) as $refresh) {
+        Livewire::withQueryParams(['nav_state' => $navigationToken])
+            ->test('pages::instruments')
+            ->assertSet('navigationState', $navigationToken);
+    }
+
+    $contextFiles = File::files($this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts');
+    $contexts = json_decode(File::get($contextFiles[0]->getPathname()), true, 512, JSON_THROW_ON_ERROR);
+
+    expect($contexts)->toHaveCount(1)
+        ->and(array_key_first($contexts))->toBe($navigationToken);
+});
+
+it('reuses one owned context for repeated instrument search updates', function () {
+    createInstrumentIndexTables();
+
+    $component = Livewire::test('pages::instruments');
+    $initialToken = $component->get('navigationState');
+
+    foreach (range(1, 10) as $update) {
+        $component->set('search', 'Gauge '.$update);
+    }
+
+    $contextFiles = File::files($this->navigationStateTestRoot.DIRECTORY_SEPARATOR.'contexts');
+    $contexts = json_decode(File::get($contextFiles[0]->getPathname()), true, 512, JSON_THROW_ON_ERROR);
+
+    expect($contexts)->toHaveCount(2)
+        ->and($component->get('navigationState'))->not->toBe($initialToken);
+});
+
+it('does not propagate legacy raw search state into a new instrument context', function () {
+    createInstrumentIndexTables();
+    insertInstrumentIndexRow(['instrument_id' => 1, 'instrument_name' => 'Private Serial Instrument']);
+
+    $component = Livewire::withQueryParams([
+        'search' => 'Private Serial',
+        'location' => '1',
+        'status' => 'inactive',
+        'per_page' => 25,
+        'page' => 2,
+    ])->test('pages::instruments');
+
+    $component
+        ->assertSet('search', '')
+        ->assertSet('locationId', '')
+        ->assertSet('statusFilter', 'all')
+        ->assertSet('perPage', 10)
+        ->assertSet('paginators.page', 1)
+        ->assertSee('Private Serial Instrument');
+
+    expect($component->get('navigationState'))
+        ->toMatch('/\A[a-f0-9]{64}\z/D');
+    expect($component->html())
+        ->not->toContain('search=Private')
+        ->not->toContain('return_search');
+});
+
+it('persists the filtered page state in the opaque context after Livewire updates', function () {
+    createInstrumentIndexTables();
+
+    foreach (range(1, 12) as $id) {
+        insertInstrumentIndexRow([
+            'instrument_id' => $id,
+            'instrument_name' => sprintf('Gauge %02d', $id),
+        ]);
+    }
+
+    $component = Livewire::test('pages::instruments')
+        ->set('search', 'Gauge')
+        ->call('gotoPage', 2);
+    $token = $component->get('navigationState');
+
+    expect(app(NavigationStateStore::class)->resolve($token, NavigationStateStore::CONTEXT_INSTRUMENTS))
+        ->toMatchArray([
+            'state' => [
+                'search' => 'Gauge',
+                'location' => '',
+                'status' => 'all',
+                'per_page' => 10,
+                'page' => 2,
+            ],
+        ]);
+    expect($component->html())
+        ->toContain('nav_state='.$token)
+        ->not->toContain('search=Gauge');
+});
+
+it('forks a copied instrument context only when either tab mutates it', function () {
+    createInstrumentIndexTables();
+    insertInstrumentIndexRow(['instrument_id' => 1, 'instrument_name' => 'Gauge 01']);
+
+    $sourceToken = app(NavigationStateStore::class)->create(
+        NavigationStateStore::CONTEXT_INSTRUMENTS,
+        ['search' => ''],
+    );
+
+    $firstTab = Livewire::withQueryParams(['nav_state' => $sourceToken])
+        ->test('pages::instruments');
+    $secondTab = Livewire::withQueryParams(['nav_state' => $sourceToken])
+        ->test('pages::instruments');
+
+    $firstToken = $firstTab->get('navigationState');
+    $secondToken = $secondTab->get('navigationState');
+
+    expect($firstToken)->toBe($sourceToken)
+        ->and($secondToken)->toBe($sourceToken);
+
+    $firstTab->set('search', 'Gauge');
+    $firstToken = $firstTab->get('navigationState');
+
+    expect(app(NavigationStateStore::class)->resolve($firstToken, NavigationStateStore::CONTEXT_INSTRUMENTS)['state']['search'])
+        ->toBe('Gauge');
+    expect($firstToken)->not->toBe($sourceToken)
+        ->and($secondTab->get('navigationState'))->toBe($sourceToken)
+        ->and(app(NavigationStateStore::class)->resolve($sourceToken, NavigationStateStore::CONTEXT_INSTRUMENTS)['state']['search'])
+        ->toBe('');
+
+    $secondTab->set('search', 'Other');
+    $secondToken = $secondTab->get('navigationState');
+
+    expect($secondToken)->not->toBe($sourceToken)
+        ->and($secondToken)->not->toBe($firstToken)
+        ->and(app(NavigationStateStore::class)->resolve($secondToken, NavigationStateStore::CONTEXT_INSTRUMENTS)['state']['search'])
+        ->toBe('Other');
 });
 
 it('filters the instrument list by name, brand, type, model, or serial number', function () {
@@ -282,6 +544,58 @@ it('filters the instrument list by name, brand, type, model, or serial number', 
         ->assertSee('A%B Gauge')
         ->assertDontSee('Sodiline')
         ->assertDontSee('Digital Caliper');
+});
+
+it('searches all eight instrument identity fields with trimmed case-insensitive matching', function () {
+    createInstrumentIndexTables();
+
+    DB::table('location')->insert([
+        'location_id' => 1,
+        'location_name' => 'North Plant',
+    ]);
+    DB::table('detail_location')->insert([
+        'detail_location_id' => 10,
+        'location_id' => 1,
+        'detail_location_name' => 'Assembly Bay',
+    ]);
+    insertInstrumentIndexRow([
+        'instrument_id' => 1,
+        'instrument_name' => 'Precision Alpha',
+        'serial_number' => 'SN-ALPHA',
+        'detail_location_id' => 10,
+    ]);
+    insertInstrumentIndexRow([
+        'instrument_id' => 2,
+        'instrument_name' => 'Unrelated Instrument',
+        'serial_number' => null,
+    ]);
+    DB::table('instrument_type')->insert([
+        [
+            'instrument_type_id' => 1,
+            'instrument_id' => 1,
+            'type_name' => 'Pressure',
+            'brand' => 'Acme Brand',
+            'model' => 'PX-900',
+            'asset_number' => 'AST-900',
+        ],
+        [
+            'instrument_type_id' => 2,
+            'instrument_id' => 2,
+            'type_name' => 'Other Type',
+            'brand' => null,
+            'model' => null,
+            'asset_number' => null,
+        ],
+    ]);
+
+    $component = Livewire::test('pages::instruments');
+
+    foreach (['precision', 'acme brand', 'pressure', 'px-900', 'sn-alpha', 'ast-900', 'north plant', 'assembly bay'] as $term) {
+        $component
+            ->set('search', '  '.$term.'  ')
+            ->assertSee('Precision Alpha')
+            ->assertDontSee('Unrelated Instrument');
+    }
 });
 
 it('filters instruments by exact location together with search and resets pagination', function () {

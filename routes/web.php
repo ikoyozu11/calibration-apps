@@ -8,6 +8,7 @@ use App\Http\Controllers\CalibrationReportExportController;
 use App\Http\Controllers\CertificateServiceReportController;
 use App\Http\Controllers\ExternalCalibrationDocumentDownloadController;
 use App\Http\Controllers\InstrumentTypeCsvExportController;
+use App\Http\Middleware\SanitizeLegacyNavigationQuery;
 use App\StagingPreflight;
 use Illuminate\Support\Facades\Route;
 
@@ -27,12 +28,15 @@ Route::middleware(['auth', 'application.role'])->group(function (): void {
 
     Route::get('/calibrations/export.csv', CalibrationHistoryCsvExportController::class)->name('calibrations.export.csv');
     Route::get('/calibration-reports/export.xlsx', CalibrationReportExportController::class)->name('calibration-reports.export');
-    Route::livewire('/calibrations', 'pages::calibrations')->name('calibrations.index');
+    Route::livewire('/calibrations', 'pages::calibrations')
+        ->middleware(SanitizeLegacyNavigationQuery::class)
+        ->name('calibrations.index');
     Route::redirect('/calibration-reports', '/calibrations?tab=reports')->name('calibration-reports.index');
     Route::livewire('/calibrations/report/{instrument}/{instrumentType}/{year}', 'pages::calibrations.show')
         ->whereNumber('instrument')
         ->whereNumber('instrumentType')
         ->whereNumber('year')
+        ->middleware(SanitizeLegacyNavigationQuery::class)
         ->name('calibrations.report-detail');
     Route::get('/calibrations/{calibration}/label/preview', [CalibrationLabelController::class, 'preview'])
         ->whereNumber('calibration')
@@ -53,6 +57,7 @@ Route::middleware(['auth', 'application.role'])->group(function (): void {
         ->name('calibrations.external-documents.view');
     Route::livewire('/calibrations/{calibration}', 'pages::calibrations.show')
         ->whereNumber('calibration')
+        ->middleware(SanitizeLegacyNavigationQuery::class)
         ->name('calibrations.show');
     Route::get('/certificates/{certificate}/pdf', CertificateServiceReportController::class)
         ->whereNumber('certificate')
@@ -67,12 +72,15 @@ Route::middleware(['auth', 'application.role'])->group(function (): void {
         ->whereNumber('certificate')
         ->name('certificates.show');
     Route::get('/instruments/export.csv', InstrumentTypeCsvExportController::class)->name('instruments.export.csv');
-    Route::livewire('/instruments', 'pages::instruments')->name('instruments.index');
+    Route::livewire('/instruments', 'pages::instruments')
+        ->middleware(SanitizeLegacyNavigationQuery::class)
+        ->name('instruments.index');
     Route::livewire('/standards', 'pages::standards')->name('standards.index');
     Route::livewire('/activities', 'pages::activities')->name('activities.index');
     Route::livewire('/instruments/{instrument}/types/{instrumentType}/calibrations/start', 'pages::instruments.start-calibration')
         ->whereNumber('instrument')
         ->whereNumber('instrumentType')
+        ->middleware(SanitizeLegacyNavigationQuery::class)
         ->name('instruments.types.calibrations.start');
     Route::livewire('/instruments/{instrument}/types/{instrumentType}/test-components', 'pages::instruments.test-components')
         ->whereNumber('instrument')
@@ -85,9 +93,11 @@ Route::middleware(['auth', 'application.role'])->group(function (): void {
     Route::livewire('/instruments/{instrument}/types/{instrumentType}', 'pages::instruments.show')
         ->whereNumber('instrument')
         ->whereNumber('instrumentType')
+        ->middleware(SanitizeLegacyNavigationQuery::class)
         ->name('instruments.types.show');
     Route::livewire('/instruments/{instrument}', 'pages::instruments.show')
         ->whereNumber('instrument')
+        ->middleware(SanitizeLegacyNavigationQuery::class)
         ->name('instruments.show');
 
     if (config('database.staging_preflight_http')) {

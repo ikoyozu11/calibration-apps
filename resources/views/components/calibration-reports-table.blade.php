@@ -71,10 +71,7 @@
                                     <a
                                         href="{{ route('calibrations.show', [
                                             'calibration' => $row['calibration_id'],
-                                            'report_year' => $reportYear,
-                                            'report_location' => $reportLocation,
-                                            'report_search' => $reportSearch,
-                                            'return_tab' => 'reports',
+                                            ...$this->navigationDetailQuery(\App\Navigation\NavigationStateStore::CONTEXT_REPORTS),
                                         ]) }}"
                                         class="text-navy underline-offset-2 hover:text-brand hover:underline focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2"
                                     >
@@ -86,9 +83,7 @@
                                             'instrument' => $row['instrument_id'],
                                             'instrumentType' => $row['instrument_type_id'],
                                             'year' => $reportYear,
-                                            'report_location' => $reportLocation,
-                                            'report_search' => $reportSearch,
-                                            'return_tab' => 'reports',
+                                            ...$this->navigationDetailQuery(\App\Navigation\NavigationStateStore::CONTEXT_REPORTS),
                                         ]) }}"
                                         class="text-navy underline-offset-2 hover:text-brand hover:underline focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2"
                                     >

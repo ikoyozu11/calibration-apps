@@ -3,6 +3,7 @@
 use App\Authorization\ApplicationCapability;
 use App\Activities\CalibrationActivityMasterException;
 use App\Activities\CalibrationActivityMasterWriter;
+use App\Livewire\Concerns\ClampsPagination;
 use App\Authorization\AuthorizesMasterDataWrites;
 use App\CalibrationSessions\CalibrationSessionHttpRead;
 use App\Models\CalibrationActivityMaster;
@@ -15,6 +16,7 @@ new class extends Component
 {
     use AuthorizesMasterDataWrites;
     use WithPagination;
+    use ClampsPagination;
 
     public string $search = '';
 
@@ -260,10 +262,21 @@ new class extends Component
      */
     public function activities(): LengthAwarePaginator
     {
-        return CalibrationActivityMaster::on($this->readConnectionName())
+        $query = CalibrationActivityMaster::on($this->readConnectionName())
             ->whereActivityMasterMatches($this->search)
-            ->orderBy('activity_code')
-            ->paginate(10);
+            ->orderBy('activity_code');
+
+        return $this->paginateWithValidPage(
+            fn (int $page, int $total): LengthAwarePaginator => (clone $query)->paginate(
+                10,
+                ['*'],
+                'page',
+                $page,
+                $total,
+            ),
+            fn (): int => (clone $query)->getCountForPagination(),
+            10,
+        );
     }
 
     private function readConnectionName(): string

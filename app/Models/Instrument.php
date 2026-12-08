@@ -64,7 +64,7 @@ class Instrument extends Model
     }
 
     /**
-     * Limit a type-row query to a name, brand, type, model, or serial number.
+     * Limit a type-row query to instrument and location identity fields.
      *
      * The query must already left join instrument_type.
      *
@@ -87,6 +87,7 @@ class Instrument extends Model
             'instrument_type.type_name',
             'instrument_type.model',
             'instrument.serial_number',
+            'instrument_type.asset_number',
         ];
 
         $query->where(function (Builder $query) use ($like, $pattern, $columns): void {
@@ -99,6 +100,19 @@ class Instrument extends Model
                     $query->orWhereRaw($sql, [$pattern]);
                 }
             }
+
+            $query->orWhereExists(function (QueryBuilder $subquery) use ($like, $pattern): void {
+                $subquery
+                    ->selectRaw('1')
+                    ->from('detail_location as search_detail_location')
+                    ->leftJoin('location as search_location', 'search_location.location_id', '=', 'search_detail_location.location_id')
+                    ->whereColumn('search_detail_location.detail_location_id', 'instrument.detail_location_id')
+                    ->where(function (QueryBuilder $locationQuery) use ($like, $pattern): void {
+                        $locationQuery
+                            ->whereRaw("search_location.location_name {$like} ? escape '\\'", [$pattern])
+                            ->orWhereRaw("search_detail_location.detail_location_name {$like} ? escape '\\'", [$pattern]);
+                    });
+            });
         });
     }
 

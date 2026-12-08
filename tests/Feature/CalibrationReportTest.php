@@ -223,6 +223,14 @@ it('searches report fields case-insensitively for every application role', funct
             expect($rows)->toHaveCount(1)
                 ->and($rows->first()['instrument_name'])->toBe('Precision Gauge');
         }
+
+        foreach (['fmd', 'fm 01/07'] as $term) {
+            $rows = CalibrationReport::all(DB::connection(), 2026, '', $term);
+
+            expect($rows)->toHaveCount(2)
+                ->and($rows->pluck('location')->unique()->all())->toBe(['FMD'])
+                ->and($rows->pluck('detail_location')->unique()->all())->toBe(['FM 01/07']);
+        }
     } finally {
         DB::statement('PRAGMA case_sensitive_like = OFF');
     }
