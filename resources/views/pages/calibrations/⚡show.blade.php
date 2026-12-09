@@ -51,7 +51,6 @@ use App\Navigation\NavigationStateStore;
 use App\Models\TestPoint;
 use App\Models\TestProfileVersion;
 use App\Reports\CalibrationReport;
-use App\TestColumns\DurationValue;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -560,7 +559,7 @@ new class extends Component
             'instruments-desk-confirm-template-recovery',
             componentId: $this->getId(),
             scopeId: $scopeId,
-            title: 'Recover Template Values',
+            title: 'Recover Template Values?',
             text: 'This will copy the missing template values into the frozen Test Table snapshot.',
             confirmText: 'Recover Values',
             cancelText: 'Cancel',
@@ -830,6 +829,18 @@ new class extends Component
             return;
         }
 
+        try {
+            $this->validateResultInputMutations();
+        } catch (SaveCalibrationSessionChangesException $exception) {
+            $errorKey = $exception->resultKey === null
+                ? 'saveChanges'
+                : 'resultInputs.'.$exception->resultKey;
+            $this->addError($errorKey, $exception->getMessage());
+            $this->dispatchNotification('error', $exception->getMessage());
+
+            return;
+        }
+
         if (! $this->hasUnsavedChanges || $this->savingCalibrationChanges) {
             return;
         }
@@ -844,7 +855,10 @@ new class extends Component
                 $writes->resolve(),
             );
         } catch (SaveCalibrationSessionChangesException $exception) {
-            $this->addError('saveChanges', $exception->getMessage());
+            $errorKey = $exception->resultKey === null
+                ? 'saveChanges'
+                : 'resultInputs.'.$exception->resultKey;
+            $this->addError($errorKey, $exception->getMessage());
             $this->dispatchNotification('error', $exception->getMessage());
 
             return;
@@ -1558,7 +1572,7 @@ new class extends Component
                 calibrationScopeId: $calibrationScopeId,
                 testPointId: $testPointId,
                 columnKey: $columnKey,
-                title: 'Clear Test Result',
+                title: 'Clear Test Result?',
                 text: 'This will clear the saved result for this test point.',
                 confirmText: 'Clear Result',
                 cancelText: 'Keep Result',
@@ -1881,6 +1895,64 @@ new class extends Component
         $this->closeAddStandardModal();
     }
 
+    /**
+     * Stage a complete Standards Used order without writing to the database.
+     *
+     * @param  list<int|string>  $standardIds
+     * @param  list<int|string>  $expectedStandardIds
+     */
+    public function reorderDraftStandards(array $standardIds, array $expectedStandardIds): bool
+    {
+        Gate::authorize(ApplicationCapability::SessionRecord->value);
+
+        if (! $this->canEditStandardUsages()) {
+            return false;
+        }
+
+        $current = $this->strictStandardOrder($this->draftStandardIds);
+        $expected = $this->strictStandardOrder($expectedStandardIds);
+        $desired = $this->strictStandardOrder($standardIds);
+
+        if ($current === null || $expected === null || $desired === null || $current !== $expected || ! $this->sameStandardMembers($current, $desired)) {
+            $this->addError('draftStandardIds', 'The standard order is no longer current. Refresh the page and try again.');
+
+            return false;
+        }
+
+        $this->draftStandardIds = array_map(static fn (int $id): string => (string) $id, $desired);
+        $this->refreshUnsavedChanges();
+
+        return true;
+    }
+
+    public function moveDraftStandard(int $standardId, int $direction): void
+    {
+        Gate::authorize(ApplicationCapability::SessionRecord->value);
+
+        if (! $this->canEditStandardUsages()) {
+            return;
+        }
+
+        $current = $this->strictStandardOrder($this->draftStandardIds);
+        $index = $current === null ? false : array_search($standardId, $current, true);
+
+        if ($index === false || ! in_array($direction, [-1, 1], true)) {
+            $this->addError('draftStandardIds', 'The standard order could not be updated. Refresh the page and try again.');
+
+            return;
+        }
+
+        $swapWith = $index + $direction;
+
+        if ($swapWith < 0 || $swapWith >= count($current)) {
+            return;
+        }
+
+        [$current[$index], $current[$swapWith]] = [$current[$swapWith], $current[$index]];
+        $this->draftStandardIds = array_map(static fn (int $id): string => (string) $id, $current);
+        $this->refreshUnsavedChanges();
+    }
+
     public function askToRemoveDraftStandard(int $standardId): void
     {
         Gate::authorize(ApplicationCapability::SessionRecord->value);
@@ -1901,10 +1973,10 @@ new class extends Component
             componentId: $this->getId(),
             standardId: $standardId,
             standardName: $standard['name'],
-            title: 'Remove Standard',
-            text: 'This removes the standard from the calibration session. This action cannot be undone.',
-            confirmText: 'Confirm Remove',
-            cancelText: 'Keep',
+            title: 'Remove Standard?',
+            text: 'Remove this standard from the current Calibration Session?',
+            confirmText: 'Remove Standard',
+            cancelText: 'Cancel',
         );
     }
 
@@ -2305,10 +2377,10 @@ new class extends Component
             componentId: $this->getId(),
             activityId: $activityRowId,
             activityName: $activity['name'],
-            title: 'Remove Activity',
-            text: 'This removes the activity from the calibration session. The master activity remains unchanged.',
-            confirmText: 'Confirm Remove',
-            cancelText: 'Keep',
+            title: 'Remove Activity?',
+            text: 'Remove this activity from the current Calibration Session?',
+            confirmText: 'Remove Activity',
+            cancelText: 'Cancel',
         );
     }
 
@@ -2599,7 +2671,7 @@ new class extends Component
         foreach (($this->entryGrid['tables'] ?? []) as $table) {
             foreach ($table['rows'] as $row) {
                 foreach ($row['cells'] as $cell) {
-                    if (! $cell['editable'] || $cell['value_source'] !== 'engineer') {
+                    if (! $cell['editable']) {
                         continue;
                     }
 
@@ -2657,7 +2729,7 @@ new class extends Component
         foreach (($this->entryGrid['tables'] ?? []) as $table) {
             foreach ($table['rows'] as $row) {
                 foreach ($row['cells'] as $cell) {
-                    if (! $cell['editable'] || $cell['value_source'] !== 'engineer') {
+                    if (! $cell['editable']) {
                         continue;
                     }
 
@@ -3386,13 +3458,7 @@ new class extends Component
             return $input;
         }
 
-        $seconds = DurationValue::tryParse($input);
-
-        if ($seconds === null || $seconds < 0) {
-            throw RecordCalibrationTestResultException::invalidDurationValue();
-        }
-
-        return (string) $seconds;
+        throw RecordCalibrationTestResultException::invalidDurationValue();
     }
 
     /**
@@ -3411,6 +3477,56 @@ new class extends Component
         }
 
         return null;
+    }
+
+    private function validateResultInputMutations(): void
+    {
+        foreach (array_keys($this->resultInputs) as $cellKey) {
+            $cell = is_string($cellKey) ? $this->entryCell($cellKey) : null;
+
+            if ($cell === null) {
+                throw SaveCalibrationSessionChangesException::invalidResultMutation(
+                    (string) $cellKey,
+                    $this->resultMutationIdentityMessage((string) $cellKey),
+                );
+            }
+
+            if ($cell['editable']) {
+                continue;
+            }
+
+            $message = $cell['value_source'] === 'template'
+                ? RecordCalibrationTestResultException::templateColumnNotEditable()->getMessage()
+                : RecordCalibrationTestResultException::calculatedColumnNotEditable()->getMessage();
+
+            throw SaveCalibrationSessionChangesException::invalidResultMutation($cellKey, $message);
+        }
+    }
+
+    private function resultMutationIdentityMessage(string $cellKey): string
+    {
+        if (preg_match('/^s(\d+)p(\d+)c(.+)$/', $cellKey, $matches) !== 1) {
+            return 'The selected test result is not available for this calibration session.';
+        }
+
+        $scopeId = (int) $matches[1];
+        $testPointId = (int) $matches[2];
+
+        foreach ($this->entryGrid()['tables'] as $table) {
+            if ((int) $table['key'] !== $scopeId) {
+                continue;
+            }
+
+            foreach ($table['rows'] as $row) {
+                if ((int) $row['test_point_id'] === $testPointId) {
+                    return RecordCalibrationTestResultException::unknownFrozenColumn()->getMessage();
+                }
+            }
+
+            return RecordCalibrationTestResultException::unknownFrozenRow()->getMessage();
+        }
+
+        return RecordCalibrationTestResultException::unknownScope()->getMessage();
     }
 
     private function persistedInputFor(string $cellKey): string
@@ -3889,6 +4005,47 @@ new class extends Component
         }
 
         return $desired;
+    }
+
+    /**
+     * @param  list<int|string>  $standardIds
+     * @return list<int>|null
+     */
+    private function strictStandardOrder(array $standardIds): ?array
+    {
+        $normalized = [];
+
+        foreach ($standardIds as $standardId) {
+            if (is_int($standardId)) {
+                $id = $standardId;
+            } elseif (is_string($standardId) && preg_match('/^[1-9][0-9]*$/D', $standardId) === 1) {
+                $id = (int) $standardId;
+            } else {
+                return null;
+            }
+
+            if ($id < 1 || in_array($id, $normalized, true)) {
+                return null;
+            }
+
+            $normalized[] = $id;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @param  list<int>  $left
+     * @param  list<int>  $right
+     */
+    private function sameStandardMembers(array $left, array $right): bool
+    {
+        $left = array_values($left);
+        $right = array_values($right);
+        sort($left);
+        sort($right);
+
+        return $left === $right;
     }
 
     /**
@@ -5316,7 +5473,7 @@ new class extends Component
                         <div class="min-w-0">
                             <label for="operational-calibration-date" class="ui-label">Calibration Date <span class="text-overdue">*</span></label>
                             @if ($this->canRecordSession())
-                                <input id="operational-calibration-date" type="date" wire:model.live="completionDate" class="ui-input" autocomplete="off">
+                                <input id="operational-calibration-date" type="date" wire:model.live="completionDate" class="ui-input" autocomplete="off" data-calibration-recording-pending-input>
                             @else
                                 <p class="ui-input bg-slate-50">{{ $completionDate !== '' ? $completionDate : '—' }}</p>
                             @endif
@@ -5327,7 +5484,7 @@ new class extends Component
                         <div class="min-w-0">
                             <label for="operational-calibration-due" class="ui-label">Calibration Due <span class="text-overdue">*</span></label>
                             @if ($this->canRecordSession())
-                                <input id="operational-calibration-due" type="date" wire:model.live="completionDue" class="ui-input" autocomplete="off">
+                                <input id="operational-calibration-due" type="date" wire:model.live="completionDue" class="ui-input" autocomplete="off" data-calibration-recording-pending-input>
                             @else
                                 <p class="ui-input bg-slate-50">{{ $completionDue !== '' ? $completionDue : '—' }}</p>
                             @endif
@@ -5354,7 +5511,7 @@ new class extends Component
                         <div class="min-w-0">
                             <label for="external-operational-calibration-date" class="ui-label">Calibration Date <span class="text-overdue">*</span></label>
                             @if ($this->canRecordSession())
-                                <input id="external-operational-calibration-date" type="date" wire:model.live="completionDate" class="ui-input" autocomplete="off">
+                                <input id="external-operational-calibration-date" type="date" wire:model.live="completionDate" class="ui-input" autocomplete="off" data-calibration-recording-pending-input>
                             @else
                                 <p class="ui-input bg-slate-50">{{ $completionDate !== '' ? $completionDate : '—' }}</p>
                             @endif
@@ -5365,7 +5522,7 @@ new class extends Component
                         <div class="min-w-0">
                             <label for="external-operational-calibration-due" class="ui-label">Calibration Due <span class="text-overdue">*</span></label>
                             @if ($this->canRecordSession())
-                                <input id="external-operational-calibration-due" type="date" wire:model.live="completionDue" class="ui-input" autocomplete="off">
+                                <input id="external-operational-calibration-due" type="date" wire:model.live="completionDue" class="ui-input" autocomplete="off" data-calibration-recording-pending-input>
                             @else
                                 <p class="ui-input bg-slate-50">{{ $completionDue !== '' ? $completionDue : '—' }}</p>
                             @endif
@@ -5696,7 +5853,7 @@ new class extends Component
                             @if (Gate::allows(ApplicationCapability::SessionComplete->value))
                                 <form method="POST" action="{{ route('calibrations.certificate.refresh', ['calibration' => $this->currentCalibration()->calibration_id]) }}">
                                     @csrf
-                                    <button type="submit" class="ui-button-outline certificate-action-caution gap-2 px-3 py-2 text-xs sm:text-sm" data-certificate-refresh-confirm data-confirm-message="The current PDF will remain available in revision history.">
+                                    <button type="submit" class="ui-button-outline certificate-action-caution gap-2 px-3 py-2 text-xs sm:text-sm" data-certificate-refresh-confirm data-certificate-number="{{ $this->currentCalibration()->certificate->certificate_number }}" data-confirm-message="The current PDF will remain available in revision history.">
                                         <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                             <path stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5" />
                                         </svg>
@@ -5803,7 +5960,7 @@ new class extends Component
                         <div class="flex flex-col gap-4">
                             <div>
                                 <label for="external-vendor-name" class="ui-label">External Calibration Vendor <span class="text-overdue">*</span></label>
-                                <input id="external-vendor-name" type="text" wire:model.live="externalVendorName" maxlength="255" class="ui-input" autocomplete="organization" placeholder="Enter calibration vendor or laboratory name">
+                            <input id="external-vendor-name" type="text" wire:model="externalVendorName" maxlength="255" class="ui-input" autocomplete="organization" placeholder="Enter calibration vendor or laboratory name" data-calibration-recording-pending-input>
                                 <p class="mt-1 text-xs text-muted">Enter the name of the external laboratory that performed the calibration.</p>
                                 @error('externalVendorName')
                                     <p class="ui-error mt-1">{{ $message }}</p>
@@ -5923,6 +6080,7 @@ new class extends Component
                                     accept=".pdf,application/pdf"
                                     class="sr-only"
                                     data-external-pdf-input
+                                    data-calibration-recording-pending-input
                                 >
                                 <div wire:ignore class="hidden items-center justify-between gap-3 rounded-xl border border-[#f0dfc5] bg-[#fff8ed] px-4 py-3" data-external-pdf-summary>
                                     <div class="flex min-w-0 items-start gap-3">
@@ -6144,6 +6302,7 @@ new class extends Component
                                         accept=".pdf,application/pdf"
                                         class="sr-only"
                                         data-external-pdf-input
+                                        data-calibration-recording-pending-input
                                     >
                                     <div wire:ignore class="mt-4 hidden items-center justify-between gap-3 rounded-lg border border-brand/15 bg-white px-3 py-3" data-external-pdf-summary>
                                         <div class="flex min-w-0 items-center gap-3">
@@ -6383,14 +6542,15 @@ new class extends Component
                                     <input
                                         id="environment-input-{{ $parameter['key'] }}"
                                         type="text"
-                                        wire:model.live="environmentInputs.{{ $parameter['key'] }}"
+                                        wire:model="environmentInputs.{{ $parameter['key'] }}"
+                                        data-calibration-recording-pending-input
                                         class="ui-input min-w-0 flex-1 rounded-none border-0 focus:border-transparent focus:ring-0"
                                         autocomplete="off"
                                     >
                                     @if (str_contains(strtolower($parameter['name']), 'temperature'))
                                         <span class="flex shrink-0 items-center border-l border-brand/15 bg-brand-soft px-3 text-sm text-navy/70">°C</span>
                                     @elseif (str_contains(strtolower($parameter['name']), 'humidity'))
-                                        <span class="flex shrink-0 items-center border-l border-brand/15 bg-brand-soft px-3 text-sm text-navy/70">%</span>
+                                        <span class="flex shrink-0 items-center border-l border-brand/15 bg-brand-soft px-3 text-sm text-navy/70">{{ $parameter['unit'] }}</span>
                                     @elseif ($parameter['unit'] !== '—')
                                         <span class="flex shrink-0 items-center border-l border-brand/15 bg-brand-soft px-3 text-sm text-navy/70">{{ $parameter['unit'] }}</span>
                                     @endif
@@ -6421,14 +6581,15 @@ new class extends Component
                                                         <input
                                                             id="environment-input-{{ $parameter['key'] }}"
                                                             type="text"
-                                                                wire:model.live="environmentInputs.{{ $parameter['key'] }}"
+                                                                wire:model="environmentInputs.{{ $parameter['key'] }}"
+                                                                data-calibration-recording-pending-input
                                                             class="ui-input min-w-0"
                                                             autocomplete="off"
                                                         >
                                                         @if (str_contains(strtolower($parameter['name']), 'temperature'))
                                                             <span class="shrink-0 text-sm text-muted">°C</span>
                                                         @elseif (str_contains(strtolower($parameter['name']), 'humidity'))
-                                                            <span class="shrink-0 text-sm text-muted">%</span>
+                                                            <span class="shrink-0 text-sm text-muted">{{ $parameter['unit'] }}</span>
                                                         @elseif ($parameter['unit'] !== 'â€”')
                                                             <span class="shrink-0 text-sm text-muted">{{ $parameter['unit'] }}</span>
                                                         @endif
@@ -6447,7 +6608,7 @@ new class extends Component
                                                     @if (str_contains(strtolower($parameter['name']), 'temperature'))
                                                         {{ $parameter['value'] }}&#176;C
                                                     @elseif (str_contains(strtolower($parameter['name']), 'humidity'))
-                                                        {{ $parameter['value'] }}%
+                                                        {{ $parameter['value'] }}{{ $parameter['unit'] }}
                                                     @else
                                                         {{ $parameter['value'] }}{{ $parameter['unit'] !== '—' ? ' '.$parameter['unit'] : '' }}
                                                     @endif
@@ -6471,7 +6632,7 @@ new class extends Component
                                             @if (str_contains(strtolower($parameter['name']), 'temperature'))
                                                 {{ $parameter['value'] }}&#176;C
                                             @elseif (str_contains(strtolower($parameter['name']), 'humidity'))
-                                                {{ $parameter['value'] }}%
+                                                {{ $parameter['value'] }}{{ $parameter['unit'] }}
                                             @else
                                                 {{ $parameter['value'] }}{{ $parameter['unit'] !== 'â€”' ? ' '.$parameter['unit'] : '' }}
                                             @endif
@@ -6748,6 +6909,9 @@ new class extends Component
                     ? $this->displayedStandards()
                     : $this->recordedStandards();
                 $standardCount = count($standardRows);
+                $canReorderDraftStandards = $this->canEditStandardUsages()
+                    && $standardCount > 1
+                    && collect($standardRows)->every(fn (array $row): bool => (int) ($row['standard_id'] ?? 0) > 0);
             @endphp
             <div class="flex flex-wrap items-center justify-between gap-4 border-b border-line/80 bg-white px-5 py-4">
                 <div class="flex min-w-0 items-center gap-3">
@@ -6794,10 +6958,17 @@ new class extends Component
                 <p class="ui-error px-5 pt-5">{{ $message }}</p>
             @enderror
 
+            @error('draftStandardIds')
+                <p class="ui-error px-5 pt-5">{{ $message }}</p>
+            @enderror
+
             <div class="overflow-x-auto">
-                <table class="management-table">
+                <table class="management-table" @if ($canReorderDraftStandards) data-session-standard-sort-list data-component-id="{{ $this->getId() }}" @endif>
                     <thead>
                         <tr>
+                            @if ($canReorderDraftStandards)
+                                <th scope="col" class="w-16 whitespace-nowrap px-4 py-3"><span class="sr-only">Reorder</span></th>
+                            @endif
                             <th scope="col" class="whitespace-nowrap px-4 py-3">Standard Instrument</th>
                             <th scope="col" class="hidden whitespace-nowrap px-4 py-3">Standard Code</th>
                             <th scope="col" class="whitespace-nowrap px-4 py-3">Type / Specification</th>
@@ -6809,7 +6980,23 @@ new class extends Component
                     </thead>
                     <tbody>
                         @forelse ($standardRows as $standardUsage)
-                            <tr wire:key="standard-usage-{{ $standardUsage['key'] }}">
+                            <tr wire:key="standard-usage-{{ $standardUsage['key'] }}" @if ($canReorderDraftStandards) data-session-standard-sort-item data-standard-id="{{ $standardUsage['standard_id'] }}" @endif>
+                                @if ($canReorderDraftStandards)
+                                    <td class="whitespace-nowrap px-4 py-3">
+                                        <div class="flex items-center gap-1">
+                                            <span
+                                                draggable="true"
+                                                data-standard-sort-handle
+                                                class="inline-flex cursor-grab touch-none select-none rounded-md px-2 py-1 text-lg leading-none text-muted transition hover:bg-slate-100 hover:text-navy active:cursor-grabbing motion-reduce:transition-none"
+                                                aria-label="Drag to reorder {{ $standardUsage['name'] }}"
+                                                title="Drag to reorder"
+                                            >⋮⋮</span>
+                                            <span class="sr-only">Use the Move up and Move down controls for keyboard or touch reordering.</span>
+                                            <button type="button" wire:click="moveDraftStandard({{ $standardUsage['standard_id'] }}, -1)" class="management-action px-2 py-1" aria-label="Move {{ $standardUsage['name'] }} up">↑</button>
+                                            <button type="button" wire:click="moveDraftStandard({{ $standardUsage['standard_id'] }}, 1)" class="management-action px-2 py-1" aria-label="Move {{ $standardUsage['name'] }} down">↓</button>
+                                        </div>
+                                    </td>
+                                @endif
                                 <td class="whitespace-nowrap px-4 py-3 font-medium">{{ $standardUsage['name'] }}</td>
                                 <td class="hidden whitespace-nowrap px-4 py-3">{{ $standardUsage['code'] }}</td>
                                 <td class="whitespace-nowrap px-4 py-3">{{ $standardUsage['type'] }}</td>
@@ -7125,12 +7312,13 @@ new class extends Component
                                                             @endif
                                                             @foreach ($row['cells'] as $cell)
                                                                 <td class="precision-measurement-cell {{ $cell['value_source'] === 'template' ? 'precision-measurement-cell-template' : '' }} {{ $cell['value_source'] === 'calculated' && ! $cell['editable'] ? 'precision-measurement-cell-calculated' : '' }}" wire:key="test-component-cell-{{ $cell['id'] }}">
-                                                                    @if ($cell['editable'] && $cell['value_source'] === 'engineer')
+                                                                    @if ($cell['editable'])
                                                                         <div class="flex flex-col gap-2">
                                                                             <input
                                                                                 id="result-{{ $cell['id'] }}"
                                                                                 type="text"
-                                                                                wire:model.live="resultInputs.{{ $cell['id'] }}"
+                                                                                wire:model="resultInputs.{{ $cell['id'] }}"
+                                                                                data-calibration-recording-pending-input
                                                                                 value="{{ $resultInputs[$cell['id']] ?? $cell['input'] }}"
                                                                                 aria-label="{{ $table['title'] }} {{ $cell['column_key'] }} {{ $row['point_order'] }}"
                                                                                 class="precision-measurement-input ui-input"
@@ -7268,7 +7456,7 @@ new class extends Component
                 @enderror
                 <div class="flex flex-col gap-4 px-5 py-5">
                 <p class="mb-1 text-sm text-muted">Record the instrument condition or calibration conclusion.</p>
-                <textarea id="calibration-resume" wire:model.live="resume" rows="4" maxlength="5000" class="ui-input" placeholder="Enter the instrument condition or conclusion."></textarea>
+                    <textarea id="calibration-resume" wire:model="resume" rows="4" maxlength="5000" class="ui-input" placeholder="Enter the instrument condition or conclusion." data-calibration-recording-pending-input></textarea>
                 </div>
             @else
                 <div class="flex items-start gap-3 border-t border-line/70 bg-[#edf4fa] px-5 py-5">
@@ -7297,7 +7485,7 @@ new class extends Component
             <section class="ui-card overflow-hidden" aria-labelledby="calibration-form-status-heading">
                 <div class="px-5 py-5 sm:px-6">
                     <div class="flex items-start gap-3">
-                        <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full {{ $formStatusIconClass }}" aria-hidden="true">
+                        <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full {{ $formStatusIconClass }}" data-calibration-recording-status-icon data-calibration-recording-status-icon-class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full {{ $formStatusIconClass }}" aria-hidden="true">
                             @if (in_array($formStatusState, ['ready', 'completed', 'cancelled'], true))
                                 <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6" /></svg>
                             @elseif ($formStatusState === 'dirty')
@@ -7309,10 +7497,10 @@ new class extends Component
                             @endif
                         </span>
                         <div class="min-w-0">
-                            <h2 id="calibration-form-status-heading" class="text-base font-semibold tracking-tight text-navy">
+                            <h2 id="calibration-form-status-heading" class="text-base font-semibold tracking-tight text-navy" data-calibration-recording-status-title="{{ $this->calibrationFormStatusTitle() }}">
                                 {{ $this->calibrationFormStatusTitle() }}
                             </h2>
-                            <p class="mt-1 text-sm text-muted">
+                            <p class="mt-1 text-sm text-muted" data-calibration-recording-status-text="{{ $this->calibrationFormStatusText() }}">
                                 {{ $this->calibrationFormStatusText() }}
                             </p>
                         </div>
@@ -7349,6 +7537,10 @@ new class extends Component
                             type="button"
                             class="calibration-action-primary w-fit items-center gap-2"
                             wire:click="saveChanges"
+                            data-calibration-save-confirm
+                            data-calibration-save-action="saveChanges"
+                            data-calibration-recording-save-button
+                            data-calibration-recording-save-eligible="{{ $this->canRecordSession() ? 'true' : 'false' }}"
                             wire:loading.attr="disabled"
                             wire:target="saveChanges"
                             @disabled(! $this->canRecordSession() || ! $hasUnsavedChanges || $savingCalibrationChanges)
@@ -7362,6 +7554,8 @@ new class extends Component
                             <button
                                 type="submit"
                                 class="calibration-action-primary w-fit items-center gap-2"
+                                data-calibration-recording-complete-button
+                                data-calibration-recording-complete-eligible="{{ $this->canCompleteSession() ? 'true' : 'false' }}"
                                 wire:loading.attr="disabled"
                                 wire:target="requestCompleteSession"
                                 @disabled(! $this->canCompleteSession() || $savingCalibrationChanges)
@@ -7392,7 +7586,7 @@ new class extends Component
             <section class="ui-card overflow-hidden" aria-labelledby="external-form-status-heading">
                 <div class="px-5 py-5 sm:px-6">
                     <div class="flex items-start gap-3">
-                        <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full {{ $externalFormStatusIconClass }}" aria-hidden="true">
+                        <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full {{ $externalFormStatusIconClass }}" data-calibration-recording-status-icon data-calibration-recording-status-icon-class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full {{ $externalFormStatusIconClass }}" aria-hidden="true">
                             @if ($externalFormStatusReady)
                                 <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6" /></svg>
                             @elseif ($externalFormStatusState === 'saving')
@@ -7404,8 +7598,8 @@ new class extends Component
                             @endif
                         </span>
                         <div class="min-w-0">
-                            <h2 id="external-form-status-heading" class="text-base font-semibold tracking-tight text-navy">{{ $this->externalFormStatusTitle() }}</h2>
-                            <p class="mt-1 text-sm text-muted">{{ $this->externalFormStatusText() }}</p>
+                            <h2 id="external-form-status-heading" class="text-base font-semibold tracking-tight text-navy" data-calibration-recording-status-title="{{ $this->externalFormStatusTitle() }}">{{ $this->externalFormStatusTitle() }}</h2>
+                            <p class="mt-1 text-sm text-muted" data-calibration-recording-status-text="{{ $this->externalFormStatusText() }}">{{ $this->externalFormStatusText() }}</p>
                         </div>
                     </div>
                 </div>
@@ -7444,6 +7638,10 @@ new class extends Component
                                     type="button"
                                     class="calibration-action-primary w-fit items-center gap-2"
                                     wire:click="saveExternalChanges"
+                                    data-calibration-save-confirm
+                                    data-calibration-save-action="saveExternalChanges"
+                                    data-calibration-recording-save-button
+                                    data-calibration-recording-save-eligible="{{ $this->canRecordSession() ? 'true' : 'false' }}"
                                     wire:loading.attr="disabled"
                                     wire:target="saveExternalChanges"
                                     @disabled(! $this->canRecordSession() || (! $hasUnsavedChanges && $this->externalCertificatePdf === null) || $savingCalibrationChanges)
@@ -7459,6 +7657,8 @@ new class extends Component
                                 <button
                                     type="submit"
                                     class="calibration-action-primary w-full items-center justify-center gap-2 sm:w-fit"
+                                    data-calibration-recording-complete-button
+                                    data-calibration-recording-complete-eligible="{{ $this->externalCompletionBlockers() === [] ? 'true' : 'false' }}"
                                     wire:loading.attr="disabled"
                                     wire:target="requestCompleteExternalSession"
                                     @disabled($this->externalCompletionBlockers() !== [] || $savingCalibrationChanges)

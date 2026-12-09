@@ -7,6 +7,27 @@ use App\Models\InstrumentTypeRequirement;
 
 final class CalibrationSessionRequirementPolicy
 {
+    public static function isValidSnapshot(string $frozenMode, ?string $resolvedMode): bool
+    {
+        if (! in_array($frozenMode, [
+            InstrumentTypeRequirement::MODE_REQUIRED,
+            InstrumentTypeRequirement::MODE_OPTIONAL,
+            InstrumentTypeRequirement::MODE_NOT_CONFIGURED,
+        ], true)) {
+            return false;
+        }
+
+        if ($resolvedMode === null) {
+            return true;
+        }
+
+        return $frozenMode === InstrumentTypeRequirement::MODE_NOT_CONFIGURED
+            && in_array($resolvedMode, [
+                InstrumentTypeRequirement::MODE_REQUIRED,
+                InstrumentTypeRequirement::MODE_OPTIONAL,
+            ], true);
+    }
+
     public static function effectiveMode(
         string $category,
         string $frozenMode,

@@ -163,11 +163,10 @@ class SaveCalibrationSessionChanges
         )));
         sort($activities);
 
-        $standards = array_values(array_unique(array_map(
+        $standards = array_values(array_map(
             static fn (mixed $id): int => (int) $id,
             (array) ($state['standards'] ?? []),
-        )));
-        sort($standards);
+        ));
 
         $results = [];
         foreach ((array) ($state['results'] ?? []) as $key => $value) {
@@ -285,14 +284,25 @@ class SaveCalibrationSessionChanges
                 continue;
             }
 
-            $this->results->record(
-                $calibrationId,
-                (int) ($result['scope_id'] ?? 0),
-                (int) ($result['test_point_id'] ?? 0),
-                (string) ($result['column_key'] ?? ''),
-                self::nullableString($result['value'] ?? null),
-                $connection,
-            );
+            try {
+                $this->results->record(
+                    $calibrationId,
+                    (int) ($result['scope_id'] ?? 0),
+                    (int) ($result['test_point_id'] ?? 0),
+                    (string) ($result['column_key'] ?? ''),
+                    self::nullableString($result['value'] ?? null),
+                    $connection,
+                );
+            } catch (RecordCalibrationTestResultException $exception) {
+                $resultKey = 's'.((int) ($result['scope_id'] ?? 0))
+                    .'p'.((int) ($result['test_point_id'] ?? 0))
+                    .'c'.((string) ($result['column_key'] ?? ''));
+
+                throw SaveCalibrationSessionChangesException::invalidResultMutation(
+                    $resultKey,
+                    $exception->getMessage(),
+                );
+            }
         }
     }
 
@@ -345,7 +355,6 @@ class SaveCalibrationSessionChanges
                 ->join('calibration_test_result as result', 'result.calibration_test_result_id', '=', 'value.calibration_test_result_id')
                 ->join('calibration_scope as scope', 'scope.calibration_scope_id', '=', 'result.calibration_scope_id')
                 ->where('scope.calibration_id', $calibrationId)
-                ->where('value.value_source', 'engineer')
                 ->orderBy('scope.calibration_scope_id')
                 ->orderBy('result.test_point_id')
                 ->orderBy('value.column_key')
@@ -353,11 +362,25 @@ class SaveCalibrationSessionChanges
                     'scope.calibration_scope_id as scope_id',
                     'result.test_point_id',
                     'value.column_key',
+                    'value.value_source',
                     'value.numeric_value',
                     'value.text_value',
+                    'scope.test_table_snapshot',
                 ]);
 
             foreach ($rows as $row) {
+                $snapshot = json_decode((string) $row->test_table_snapshot, true);
+                $column = is_array($snapshot)
+                    ? CalibrationSessionResultEditability::column($snapshot, (string) $row->column_key)
+                    : null;
+
+                if (! is_array($column) || ! CalibrationSessionResultEditability::isEditable([
+                    ...$column,
+                    'value_source' => $row->value_source,
+                ])) {
+                    continue;
+                }
+
                 $key = 's'.((int) $row->scope_id).'p'.((int) $row->test_point_id).'c'.((string) $row->column_key);
                 $results[$key] = $row->numeric_value ?? $row->text_value;
             }

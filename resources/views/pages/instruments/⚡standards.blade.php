@@ -111,6 +111,7 @@ new class extends Component
     })"
 >
     @php($assignedStandards = $this->assignedStandards())
+    @php($canReorderAssignments = Gate::allows('masterdata.manage') && $assignedStandards->count() > 1)
 
     <div class="mx-auto flex max-w-[1760px] flex-col gap-6 xl:gap-8">
         <div>
@@ -138,16 +139,18 @@ new class extends Component
             </div>
         </header>
 
-        @if ($status)
-            <p class="ui-alert" role="status">{{ $status }}</p>
-        @endif
         @error('standard')
             <p class="ui-error">{{ $message }}</p>
         @enderror
 
         <section data-instrument-standards-panel class="ui-card min-w-0 overflow-hidden" aria-labelledby="assigned-standards-heading">
             <div class="flex flex-col gap-2 border-b border-line/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <h2 id="assigned-standards-heading" class="text-base font-semibold tracking-tight text-navy">Assigned Standards</h2>
+                <div>
+                    <h2 id="assigned-standards-heading" class="text-base font-semibold tracking-tight text-navy">Assigned Standards</h2>
+                    @if ($canReorderAssignments)
+                        <p class="mt-1 text-sm text-muted">Drag standards to reorder them.</p>
+                    @endif
+                </div>
                 <span class="text-sm text-muted">{{ $assignedStandards->count() }} {{ $assignedStandards->count() === 1 ? 'standard' : 'standards' }} assigned</span>
             </div>
 
@@ -155,9 +158,12 @@ new class extends Component
                 <p class="px-5 py-8 text-sm text-navy/70">No standards assigned.</p>
             @else
                 <div class="overflow-x-auto">
-                    <table class="management-table w-full min-w-[760px]">
+                        <table class="management-table w-full min-w-[760px]" @if ($canReorderAssignments) data-standard-assignment-sort-list data-component-id="{{ $this->getId() }}" @endif>
                         <thead>
                             <tr>
+                                @if ($canReorderAssignments)
+                                    <th scope="col" class="w-16 px-5 py-3 font-medium"><span class="sr-only">Reorder</span></th>
+                                @endif
                                 <th scope="col" class="px-5 py-3 font-medium">No.</th>
                                 <th scope="col" class="px-5 py-3 font-medium">Standard ID</th>
                                 <th scope="col" class="px-5 py-3 font-medium">Instrument Name</th>
@@ -170,7 +176,23 @@ new class extends Component
                         </thead>
                         <tbody>
                             @foreach ($assignedStandards as $assignment)
-                                <tr wire:key="assigned-standard-{{ $assignment->instrument_type_standard_assignment_id }}">
+                                <tr wire:key="assigned-standard-{{ $assignment->instrument_type_standard_assignment_id }}" @if ($canReorderAssignments) data-standard-assignment-sort-item data-assignment-id="{{ $assignment->instrument_type_standard_assignment_id }}" @endif>
+                                    @if ($canReorderAssignments)
+                                        <td class="px-5 py-3.5">
+                                            <div class="flex items-center gap-1">
+                                                <span
+                                                    draggable="true"
+                                                    data-standard-sort-handle
+                                                    class="inline-flex cursor-grab touch-none select-none rounded-md px-2 py-1 text-lg leading-none text-muted transition hover:bg-slate-100 hover:text-navy active:cursor-grabbing motion-reduce:transition-none"
+                                                    aria-label="Drag to reorder {{ $assignment->instrumentName() }}"
+                                                    title="Drag to reorder"
+                                                >⋮⋮</span>
+                                                <span class="sr-only">Use the Move up and Move down controls for keyboard or touch reordering.</span>
+                                                <button type="button" wire:click="moveAssignment({{ $assignment->instrument_type_standard_assignment_id }}, -1)" class="management-action px-2 py-1" aria-label="Move {{ $assignment->instrumentName() }} up">↑</button>
+                                                <button type="button" wire:click="moveAssignment({{ $assignment->instrument_type_standard_assignment_id }}, 1)" class="management-action px-2 py-1" aria-label="Move {{ $assignment->instrumentName() }} down">↓</button>
+                                            </div>
+                                        </td>
+                                    @endif
                                     <td class="px-5 py-3.5 tabular-nums text-navy">{{ $assignment->assignment_order }}</td>
                                     <td class="px-5 py-3.5 text-navy">{{ filled($assignment->standardCode()) ? $assignment->standardCode() : '—' }}</td>
                                     <td class="px-5 py-3.5 font-medium text-navy">{{ filled($assignment->instrumentName()) ? $assignment->instrumentName() : '—' }}</td>

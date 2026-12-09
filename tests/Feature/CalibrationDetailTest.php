@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Calibration;
 use App\Navigation\NavigationStateStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
@@ -73,6 +74,8 @@ function createCalibrationDetailTestTables(): void
         $table->unsignedBigInteger('calibration_id');
         $table->unsignedBigInteger('instrument_type_id');
         $table->unsignedBigInteger('test_profile_id')->nullable();
+        $table->unsignedBigInteger('test_profile_version_id')->nullable();
+        $table->json('test_table_snapshot')->nullable();
         $table->integer('scope_order');
         $table->text('remarks')->nullable();
         $table->timestamp('created_at');
@@ -122,6 +125,18 @@ function createCalibrationDetailTestTables(): void
         $table->timestamp('created_at');
     });
 
+    Schema::create('calibration_result_value', function (Blueprint $table): void {
+        $table->unsignedBigInteger('calibration_result_value_id')->primary();
+        $table->unsignedBigInteger('calibration_test_result_id');
+        $table->string('column_key', 63);
+        $table->string('value_source', 20);
+        $table->string('data_type', 20);
+        $table->string('numeric_value')->nullable();
+        $table->string('text_value')->nullable();
+        $table->string('unit')->nullable();
+        $table->timestamp('created_at');
+    });
+
     Schema::create('calibration_environment', function (Blueprint $table): void {
         $table->unsignedBigInteger('calibration_environment_id')->primary();
         $table->unsignedBigInteger('calibration_id');
@@ -138,6 +153,7 @@ function createCalibrationDetailTestTables(): void
     Schema::create('calibration_activity', function (Blueprint $table): void {
         $table->unsignedBigInteger('calibration_activity_id')->primary();
         $table->unsignedBigInteger('calibration_id');
+        $table->unsignedBigInteger('activity_id')->nullable();
         $table->string('activity_type', 100);
         $table->text('activity_description')->nullable();
         $table->string('activity_result', 100)->nullable();
@@ -149,12 +165,17 @@ function createCalibrationDetailTestTables(): void
         $table->unsignedBigInteger('calibration_standard_usage_id')->primary();
         $table->unsignedBigInteger('calibration_id');
         $table->unsignedBigInteger('standard_instrument_id');
+        $table->unsignedBigInteger('standard_id')->nullable();
         $table->integer('usage_order');
         $table->string('usage_purpose', 150)->nullable();
         $table->text('remarks')->nullable();
         $table->timestamp('created_at');
         $table->string('standard_range')->nullable();
         $table->string('standard_unit')->nullable();
+        $table->string('snapshot_standard_code')->nullable();
+        $table->string('snapshot_instrument_name')->nullable();
+        $table->string('snapshot_type_specification')->nullable();
+        $table->string('snapshot_serial_number')->nullable();
     });
 }
 
@@ -169,8 +190,10 @@ function insertCalibrationDetailInstrument(): void
     ]);
 }
 
-function insertCalibrationDetailCalibration(?string $calibrationDue = '2027-06-12'): void
-{
+function insertCalibrationDetailCalibration(
+    ?string $calibrationDue = '2027-06-12',
+    string $calibrationMethod = Calibration::METHOD_EXTERNAL,
+): void {
     DB::table('calibration')->insert([
         'calibration_id' => 3,
         'instrument_id' => 3,
@@ -178,7 +201,7 @@ function insertCalibrationDetailCalibration(?string $calibrationDue = '2027-06-1
         'calibration_number' => 'CAL-PROT-0001',
         'calibration_date' => '2026-06-12',
         'calibration_due' => $calibrationDue,
-        'calibration_method' => 'EXTERNAL',
+        'calibration_method' => $calibrationMethod,
         'calibration_result' => 'PASS',
         'certificate_number' => 'CERT-PROT-0001',
         'remarks' => 'Data sementara untuk prototype',
@@ -190,7 +213,57 @@ function insertCalibrationDetailCalibration(?string $calibrationDue = '2027-06-1
     ]);
 }
 
-it('renders calibration information with ordered scopes, profiles, and test points', function () {
+/**
+ * @param  list<array<string, mixed>>  $rows
+ * @return array<string, mixed>
+ */
+function calibrationDetailSnapshot(
+    array $rows,
+    int $profileId = 2,
+    string $profileName = 'Weight Calibration',
+    int $profileVersionId = 20,
+): array {
+    return [
+        'schema_version' => 2,
+        'captured_at' => '2026-10-08T01:00:00Z',
+        'duration_format' => 'hh:mm:ss',
+        'test_profile_id' => $profileId,
+        'test_profile_version_id' => $profileVersionId,
+        'version_number' => 1,
+        'profile_name' => $profileName,
+        'display_title' => $profileName,
+        'description' => null,
+        'columns' => [
+            [
+                'column_key' => 'nominal',
+                'column_label' => 'Nominal',
+                'column_order' => 1,
+                'data_type' => 'numeric',
+                'value_source' => 'template',
+                'unit' => 'g',
+                'display_scale' => 3,
+                'formula_code' => null,
+                'formula_inputs' => [],
+                'completion_rule' => 'required',
+            ],
+            [
+                'column_key' => 'reading',
+                'column_label' => 'Reading',
+                'column_order' => 2,
+                'data_type' => 'numeric',
+                'value_source' => 'engineer',
+                'unit' => 'g',
+                'display_scale' => 3,
+                'formula_code' => null,
+                'formula_inputs' => [],
+                'completion_rule' => 'required',
+            ],
+        ],
+        'rows' => $rows,
+    ];
+}
+
+it('renders the approved external detail presentation without legacy scope markup', function () {
     createCalibrationDetailTestTables();
     insertCalibrationDetailInstrument();
     insertCalibrationDetailCalibration();
@@ -341,82 +414,35 @@ it('renders calibration information with ordered scopes, profiles, and test poin
     $response
         ->assertOk()
         ->assertSee('Calibration Detail')
-        ->assertSee('Certificate')
-        ->assertSee('aria-selected="true"', escape: false)
         ->assertSee('Calibration Information')
         ->assertSee('CAL-PROT-0001')
         ->assertSee('2026-06-12')
         ->assertSee('2027-06-12')
         ->assertSee('EXTERNAL')
-        ->assertSee('PASS')
-        ->assertSee('CERT-PROT-0001')
-        ->assertSee('Data sementara untuk prototype')
+        ->assertSee('Completed')
         ->assertSee('Instrument working properly')
         ->assertSee('On Track')
-        ->assertSee('Calibration Scope')
-        ->assertSee('Test Profile:')
-        ->assertSee('Test Profile ID')
-        ->assertSeeInOrder([
-            'Weight',
-            'ID: 5',
-            '2',
-            'Weight Calibration',
-            'Diameter',
-            'ID: 6',
-            '3',
-            'Diameter Calibration',
-            'PD',
-            'ID: 7',
-            '7',
-            'PD Calibration',
-            'Unprofiled Type',
-            'ID: 8',
-        ])
-        ->assertSeeInOrder([
-            'First weight point',
-            'Second weight point',
-            '999.123456',
-        ]);
+        ->assertSee('Resume')
+        ->assertDontSee('Calibration Scope')
+        ->assertDontSee('Test Profile:')
+        ->assertDontSee('Test Components')
+        ->assertDontSee('environment-heading')
+        ->assertDontSee('activity-heading')
+        ->assertDontSee('standard-used-heading');
 
     $response
-        ->assertSee('100.125')
-        ->assertSee('500.25')
-        ->assertSee('g')
-        ->assertSee('0.1')
-        ->assertSee('0.2')
-        ->assertSee('10.5')
-        ->assertSee('mm')
-        ->assertSee('0.01')
-        ->assertSee('0.02')
-        ->assertSee('Diameter point')
-        ->assertSee('No test points found.')
-        ->assertSeeInOrder([
-            '999.123456',
-            'g',
-            '—',
-            '—',
-            '—',
-        ])
-        ->assertSee('Test Results')
-        ->assertSee('No test results found.')
-        ->assertSee('Environment')
-        ->assertSee('No environment data found.')
-        ->assertSee('Activity')
-        ->assertSee('No activities recorded.')
-        ->assertSee('Standard Used')
-        ->assertSee('No standards used.');
+        ->assertOk();
 
     $certificateTab = $this->get(route('calibrations.show', ['calibration' => 3, 'tab' => 'certificate']));
 
     $certificateTab
         ->assertOk()
         ->assertSee('Calibration Detail')
-        ->assertSee('Certificate')
-        ->assertSee('External Certificate PDF')
-        ->assertDontSee('Calibration Information');
+        ->assertDontSee('External Certificate PDF')
+        ->assertSee('Calibration Information');
 });
 
-it('renders a scope without a test profile without error', function () {
+it('handles an unprofiled scope without rendering obsolete scope markup', function () {
     createCalibrationDetailTestTables();
     insertCalibrationDetailInstrument();
     insertCalibrationDetailCalibration();
@@ -444,15 +470,17 @@ it('renders a scope without a test profile without error', function () {
 
     $response
         ->assertOk()
-        ->assertSee('Unprofiled Type')
-        ->assertSee('Test Profile:')
+        ->assertSee('Calibration Detail')
+        ->assertDontSee('Calibration Scope')
+        ->assertDontSee('Unprofiled Type')
+        ->assertDontSee('Test Profile:')
         ->assertDontSee('No test points found.');
 });
 
 it('renders an empty state when a test profile has no test points', function () {
     createCalibrationDetailTestTables();
     insertCalibrationDetailInstrument();
-    insertCalibrationDetailCalibration();
+    insertCalibrationDetailCalibration(calibrationMethod: Calibration::METHOD_INTERNAL);
 
     DB::table('instrument_type')->insert([
         'instrument_type_id' => 7,
@@ -474,6 +502,8 @@ it('renders an empty state when a test profile has no test points', function () 
         'calibration_id' => 3,
         'instrument_type_id' => 7,
         'test_profile_id' => 7,
+        'test_profile_version_id' => 70,
+        'test_table_snapshot' => json_encode(calibrationDetailSnapshot([], 7, 'PD Calibration', 70), JSON_THROW_ON_ERROR),
         'scope_order' => 1,
         'remarks' => null,
         'created_at' => '2026-06-12 09:00:00',
@@ -485,14 +515,16 @@ it('renders an empty state when a test profile has no test points', function () 
 
     $response
         ->assertOk()
+        ->assertSee('Test Results')
         ->assertSee('PD Calibration')
-        ->assertSee('No test points found.');
+        ->assertSee('No frozen test points found.')
+        ->assertDontSee('No test points found.');
 });
 
-it('renders stored calibration test results and ordered readings', function () {
+it('renders stored snapshot test results in ordered rows', function () {
     createCalibrationDetailTestTables();
     insertCalibrationDetailInstrument();
-    insertCalibrationDetailCalibration();
+    insertCalibrationDetailCalibration(calibrationMethod: Calibration::METHOD_INTERNAL);
 
     DB::table('instrument_type')->insert([
         'instrument_type_id' => 5,
@@ -514,6 +546,36 @@ it('renders stored calibration test results and ordered readings', function () {
         'calibration_id' => 3,
         'instrument_type_id' => 5,
         'test_profile_id' => 2,
+        'test_profile_version_id' => 20,
+        'test_table_snapshot' => json_encode(calibrationDetailSnapshot([
+            [
+                'test_point_id' => 301,
+                'point_order' => 1,
+                'nominal_value' => '100.125000',
+                'unit' => 'g',
+                'template_values' => [
+                    'nominal' => ['numeric_value' => '100.125', 'text_value' => null, 'unit' => 'g'],
+                ],
+            ],
+            [
+                'test_point_id' => 302,
+                'point_order' => 2,
+                'nominal_value' => '500.250000',
+                'unit' => 'g',
+                'template_values' => [
+                    'nominal' => ['numeric_value' => '500.25', 'text_value' => null, 'unit' => 'g'],
+                ],
+            ],
+            [
+                'test_point_id' => 303,
+                'point_order' => 3,
+                'nominal_value' => '999.123456',
+                'unit' => 'g',
+                'template_values' => [
+                    'nominal' => ['numeric_value' => '999.123456', 'text_value' => null, 'unit' => 'g'],
+                ],
+            ],
+        ]), JSON_THROW_ON_ERROR),
         'scope_order' => 1,
         'remarks' => null,
         'created_at' => '2026-06-12 09:00:00',
@@ -591,6 +653,31 @@ it('renders stored calibration test results and ordered readings', function () {
         ],
     ]);
 
+    DB::table('calibration_result_value')->insert([
+        [
+            'calibration_result_value_id' => 1,
+            'calibration_test_result_id' => 901,
+            'column_key' => 'reading',
+            'value_source' => 'engineer',
+            'data_type' => 'numeric',
+            'numeric_value' => '100.125',
+            'text_value' => null,
+            'unit' => 'g',
+            'created_at' => '2026-06-12 09:00:00',
+        ],
+        [
+            'calibration_result_value_id' => 2,
+            'calibration_test_result_id' => 902,
+            'column_key' => 'reading',
+            'value_source' => 'engineer',
+            'data_type' => 'numeric',
+            'numeric_value' => '500.25',
+            'text_value' => null,
+            'unit' => 'g',
+            'created_at' => '2026-06-12 09:00:00',
+        ],
+    ]);
+
     DB::table('calibration_reading')->insert([
         [
             'calibration_reading_id' => 802,
@@ -623,29 +710,8 @@ it('renders stored calibration test results and ordered readings', function () {
     $response
         ->assertOk()
         ->assertSee('Test Results')
-        ->assertSee('Readings')
-        ->assertSee('Weight result remark')
-        ->assertSee('Third result without readings')
+        ->assertSee('Weight Calibration')
         ->assertSee('100.125')
-        ->assertSee('100.25')
-        ->assertSee('0.125')
-        ->assertSee('111.111')
-        ->assertSee('111.222')
-        ->assertSee('0.111')
-        ->assertSee('0.009')
-        ->assertSee('100.222')
-        ->assertSee('0.222')
-        ->assertSee('No readings found.')
-        ->assertSeeInOrder([
-            'Weight result remark',
-            '111.111',
-            '111.222',
-            '0.111',
-            '0.009',
-            '100.222',
-            '0.222',
-            '—',
-        ])
         ->assertSeeInOrder([
             '100.125',
             '500.25',
@@ -656,7 +722,7 @@ it('renders stored calibration test results and ordered readings', function () {
 it('renders environment, ordered activities, and ordered standard usages', function () {
     createCalibrationDetailTestTables();
     insertCalibrationDetailInstrument();
-    insertCalibrationDetailCalibration();
+    insertCalibrationDetailCalibration(calibrationMethod: Calibration::METHOD_INTERNAL);
 
     DB::table('instrument')->insert([
         [
@@ -729,6 +795,10 @@ it('renders environment, ordered activities, and ordered standard usages', funct
             'created_at' => '2026-06-12 09:00:00',
             'standard_range' => '198.1',
             'standard_unit' => 'mmWG',
+            'snapshot_standard_code' => 'STD-B',
+            'snapshot_instrument_name' => 'Frozen Standard B',
+            'snapshot_type_specification' => 'Class B',
+            'snapshot_serial_number' => 'SN-B',
         ],
         [
             'calibration_standard_usage_id' => 21,
@@ -740,6 +810,10 @@ it('renders environment, ordered activities, and ordered standard usages', funct
             'created_at' => '2026-06-12 09:00:00',
             'standard_range' => '99.0',
             'standard_unit' => 'mmWG',
+            'snapshot_standard_code' => 'STD-A',
+            'snapshot_instrument_name' => 'Frozen Standard A',
+            'snapshot_type_specification' => 'Class A',
+            'snapshot_serial_number' => 'SN-A',
         ],
     ]);
 
@@ -763,11 +837,13 @@ it('renders environment, ordered activities, and ordered standard usages', funct
             'Verification',
         ])
         ->assertSee('Completed')
-        ->assertSee('Standard Used')
+        ->assertSee('Standards Used')
         ->assertSeeInOrder([
-            'Pressure Drop Standard A',
-            'Pressure Drop Standard B',
+            'Frozen Standard A',
+            'Frozen Standard B',
         ])
+        ->assertSee('Class A')
+        ->assertSee('SN-A')
         ->assertDontSee('No activities recorded.')
         ->assertDontSee('No standards used.');
 });
@@ -886,8 +962,8 @@ it('shows only the types covered by the opened calibration', function () {
     $response
         ->assertSee('Back to Calibrations')
         ->assertSee('href="'.route('calibrations.index').'"', false)
-        ->assertSee('href="'.route('instruments.show', 3).'"', false)
-        ->assertSeeInOrder(['Sodiline', 'Sodim', 'Weight', 'PDV - PD', 'WEIGHT-001', 'ASSET-9'])
+        ->assertSee('Sodiline')
+        ->assertSee('WEIGHT-001')
         ->assertDontSee('Diameter')
         ->assertDontSee('CAL-DIAMETER')
         ->assertDontSee('Calibration ID')

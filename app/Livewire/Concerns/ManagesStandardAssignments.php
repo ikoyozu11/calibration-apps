@@ -41,8 +41,6 @@ trait ManagesStandardAssignments
 
     public ?int $selectedStandardId = null;
 
-    public string $status = '';
-
     public function updatedSearch(): void
     {
         $this->resetPage();
@@ -147,7 +145,6 @@ trait ManagesStandardAssignments
             return ['created' => false, 'validation' => true];
         }
 
-        $this->status = '';
         $this->addingStandard = false;
         $this->selectedStandardId = $standard->standard_id;
         $this->newInstrumentName = '';
@@ -210,7 +207,6 @@ trait ManagesStandardAssignments
             return ['assigned' => false, 'validation' => true, 'message' => $exception->getMessage()];
         }
 
-        $this->status = '';
         $this->selectedStandardId = null;
         $this->resetPage();
         $this->reloadAssignments();
@@ -245,7 +241,6 @@ trait ManagesStandardAssignments
             ];
         }
 
-        $this->status = '';
         $this->reloadAssignments();
 
         return ['removed' => true];
@@ -258,15 +253,76 @@ trait ManagesStandardAssignments
         $writer = app(InstrumentTypeStandardAssignmentWriter::class);
 
         try {
-            $writer->move($this->instrumentType, $assignmentId, $direction);
+            $changed = $writer->move($this->instrumentType, $assignmentId, $direction);
         } catch (InstrumentTypeStandardAssignmentException $exception) {
             $this->addError($exception->field, $exception->getMessage());
+            $this->dispatchStandardOrderFailure($exception);
 
             return;
         }
 
-        $this->status = 'Standard order updated.';
         $this->reloadAssignments();
+
+        if ($changed) {
+            $this->dispatchStandardOrderSuccess();
+        }
+    }
+
+    /**
+     * Persist a complete order submitted by the Manage Standards drag editor.
+     *
+     * @param  list<int|string>  $assignmentIds
+     * @param  list<int|string>  $expectedAssignmentIds
+     */
+    public function reorderStandardAssignments(
+        InstrumentTypeStandardAssignmentWriter $writer,
+        array $assignmentIds,
+        array $expectedAssignmentIds,
+    ): bool {
+        $this->authorizeMasterDataManage();
+        $this->resetErrorBag('standardOrder');
+
+        try {
+            $changed = $writer->reorder($this->instrumentType, $expectedAssignmentIds, $assignmentIds);
+        } catch (InstrumentTypeStandardAssignmentException $exception) {
+            $this->addError($exception->field, $exception->getMessage());
+            $this->reloadAssignments();
+            $this->dispatchStandardOrderFailure($exception);
+
+            return false;
+        }
+
+        $this->reloadAssignments();
+
+        if ($changed) {
+            $this->dispatchStandardOrderSuccess();
+        }
+
+        return true;
+    }
+
+    private function dispatchStandardOrderSuccess(): void
+    {
+        $this->dispatch(
+            'instruments-desk-notification',
+            type: 'success',
+            title: 'Order updated',
+            description: 'Standard order has been saved successfully.',
+        );
+    }
+
+    private function dispatchStandardOrderFailure(InstrumentTypeStandardAssignmentException $exception): void
+    {
+        $description = str_contains(strtolower($exception->getMessage()), 'no longer current')
+            ? 'The standard list has changed. Please review the current order and try again.'
+            : 'The previous standard order was preserved.';
+
+        $this->dispatch(
+            'instruments-desk-notification',
+            type: 'error',
+            title: 'Unable to save order',
+            description: $description,
+        );
     }
 
     /**

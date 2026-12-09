@@ -179,7 +179,7 @@ class RecordCalibrationStandardUsage
         Connection $connection,
     ): void {
         $connection = $this->open($connection, $calibrationId);
-        $desired = $this->uniqueStandardIds($standardIds);
+        $desired = $this->uniqueStandardIds($standardIds, rejectDuplicates: true);
 
         $connection->transaction(function () use ($connection, $calibrationId, $desired): void {
             $locked = $this->lockSession($connection, $calibrationId);
@@ -222,7 +222,11 @@ class RecordCalibrationStandardUsage
                 $usages = $this->lockedUsages($connection, $calibrationId);
             }
 
-            $this->renumberUsages($connection, $calibrationId, $this->lockedUsages($connection, $calibrationId));
+            $this->renumberUsages(
+                $connection,
+                $calibrationId,
+                $this->orderedUsages($this->lockedUsages($connection, $calibrationId), $desired),
+            );
         });
     }
 
@@ -404,7 +408,7 @@ class RecordCalibrationStandardUsage
      * @param  list<int|string>  $standardIds
      * @return list<int>
      */
-    private function uniqueStandardIds(array $standardIds): array
+    private function uniqueStandardIds(array $standardIds, bool $rejectDuplicates = false): array
     {
         $desired = [];
 
@@ -415,9 +419,15 @@ class RecordCalibrationStandardUsage
                 throw RecordCalibrationStandardUsageException::invalidStandardId();
             }
 
-            if (! in_array($id, $desired, true)) {
-                $desired[] = $id;
+            if (in_array($id, $desired, true)) {
+                if ($rejectDuplicates) {
+                    throw RecordCalibrationStandardUsageException::duplicateStandardUsage();
+                }
+
+                continue;
             }
+
+            $desired[] = $id;
         }
 
         return $desired;
@@ -503,5 +513,42 @@ class RecordCalibrationStandardUsage
 
             $order++;
         }
+    }
+
+    /**
+     * Put catalog-backed usage rows in the submitted order while preserving
+     * the relative positions of legacy rows without a standard master ID.
+     *
+     * @param  Collection<int, object>  $usages
+     * @param  list<int>  $desiredStandardIds
+     * @return Collection<int, object>
+     */
+    private function orderedUsages(Collection $usages, array $desiredStandardIds): Collection
+    {
+        $catalogUsages = $usages
+            ->filter(fn (object $usage): bool => $usage->standard_id !== null)
+            ->keyBy(fn (object $usage): int => (int) $usage->standard_id);
+        $desiredCatalogUsages = collect();
+
+        foreach ($desiredStandardIds as $standardId) {
+            $usage = $catalogUsages->get($standardId);
+
+            if ($usage !== null) {
+                $desiredCatalogUsages->push($usage);
+            }
+        }
+
+        $catalogIndex = 0;
+
+        return $usages->map(function (object $usage) use ($desiredCatalogUsages, &$catalogIndex): object {
+            if ($usage->standard_id === null) {
+                return $usage;
+            }
+
+            $replacement = $desiredCatalogUsages->get($catalogIndex);
+            $catalogIndex++;
+
+            return $replacement ?? $usage;
+        })->values();
     }
 }

@@ -366,15 +366,27 @@ it('does not bypass the guarded connection for user management operations', func
 it('requires shared SweetAlert confirmation for activation and deactivation', function (): void {
     $viewSource = file_get_contents(resource_path('views/pages/⚡users.blade.php'));
     $scriptSource = file_get_contents(resource_path('js/app.js'));
+    $functionStart = strpos($scriptSource, 'async function confirmUserStatusChange');
+    $functionEnd = $functionStart === false
+        ? false
+        : strpos($scriptSource, "\nasync function", $functionStart + 1);
+    $functionSource = $functionStart === false
+        ? ''
+        : substr($scriptSource, $functionStart, $functionEnd === false ? null : $functionEnd - $functionStart);
 
     expect($viewSource)
         ->toContain('data-user-action="activate"')
         ->toContain('data-user-action="deactivate"')
+        ->toContain('data-user-username=')
         ->not->toContain('wire:click="toggleStatus({{ $user->id }})"');
 
-    expect($scriptSource)
+    expect($functionStart)->not->toBeFalse()
+        ->and($functionSource)
         ->toContain('confirmUserStatusChange')
         ->toContain('title: `${activate ? \'Activate\' : \'Deactivate\'} User?`')
-        ->toContain('confirmButtonText: actionLabel')
+        ->toContain('...precisionConfirmation({')
+        ->toContain("icon: activate ? 'user-check' : 'user-x'")
+        ->toContain('Account access')
+        ->not->toContain("popup: 'instruments-desk-swal-modal'")
         ->toContain("await component.call('toggleStatus', Number(userId))");
 });

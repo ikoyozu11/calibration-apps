@@ -6,6 +6,7 @@ use App\CalibrationSessions\RecordCalibrationEnvironmentMeasurementException;
 use App\Models\Calibration;
 use App\Models\InstrumentTypeRequirement;
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestRefusingPostgresConnector;
@@ -60,7 +61,21 @@ function recordEnvironmentMeasurementConnection(): Connection
             configuration_confirmed_reason TEXT NULL,
             configuration_confirmed_by_user_id INTEGER NULL,
             UNIQUE (calibration_id, requirement_category),
-            FOREIGN KEY (calibration_id) REFERENCES calibration (calibration_id)
+            FOREIGN KEY (calibration_id) REFERENCES calibration (calibration_id),
+            CHECK (frozen_mode IN (\'required\', \'optional\', \'not_configured\')),
+            CHECK (
+                (resolved_mode IS NULL
+                    AND resolved_at IS NULL
+                    AND resolved_reason IS NULL
+                    AND resolved_by_user_id IS NULL)
+                OR (
+                    frozen_mode = \'not_configured\'
+                    AND resolved_mode IN (\'required\', \'optional\')
+                    AND resolved_at IS NOT NULL
+                    AND resolved_reason IS NOT NULL
+                    AND length(trim(resolved_reason)) > 0
+                )
+            )
         )
     ');
     $connection->unprepared('
@@ -161,15 +176,17 @@ function recordEnvironmentMeasurementSeed(Connection $connection, array $calibra
     ], $calibration));
 
     if ($snapshot !== null) {
+        $resolved = $snapshot['resolved_mode'] ?? null;
+
         $connection->table('calibration_requirement_snapshot')->insert(array_merge([
             'calibration_requirement_snapshot_id' => 1,
             'calibration_id' => 40,
             'requirement_category' => InstrumentTypeRequirement::CATEGORY_ENVIRONMENT,
             'frozen_mode' => InstrumentTypeRequirement::MODE_REQUIRED,
-            'resolved_mode' => null,
-            'resolved_at' => null,
-            'resolved_reason' => null,
-            'resolved_by_user_id' => null,
+            'resolved_mode' => $resolved,
+            'resolved_at' => $resolved !== null ? '2026-10-22 08:15:00' : null,
+            'resolved_reason' => $resolved !== null ? 'chosen at the bench' : null,
+            'resolved_by_user_id' => $resolved !== null ? 90 : null,
             'configuration_confirmed_at' => null,
             'configuration_confirmed_reason' => null,
             'configuration_confirmed_by_user_id' => null,
@@ -501,37 +518,44 @@ it('records a measurement when the effective environment mode is required or opt
         ->and($connection->table('calibration_requirement_snapshot')->where('calibration_id', 40)->value('frozen_mode'))->toBe($frozen)
         ->and($connection->table('calibration_requirement_snapshot')->where('calibration_id', 40)->value('resolved_mode'))->toBe($resolved);
 })->with([
-    'frozen required' => [InstrumentTypeRequirement::MODE_REQUIRED, 'mandatory'],
+    'frozen required' => [InstrumentTypeRequirement::MODE_REQUIRED, null],
     'frozen optional' => [InstrumentTypeRequirement::MODE_OPTIONAL, null],
     'resolved required' => [InstrumentTypeRequirement::MODE_NOT_CONFIGURED, InstrumentTypeRequirement::MODE_REQUIRED],
     'resolved optional' => [InstrumentTypeRequirement::MODE_NOT_CONFIGURED, InstrumentTypeRequirement::MODE_OPTIONAL],
 ]);
 
-it('rejects an unresolved not-configured environment requirement', function (?string $resolved) {
+it('records a measurement for an unresolved not-configured environment requirement', function () {
     $connection = recordEnvironmentMeasurementConnection();
     recordEnvironmentMeasurementSeed($connection, snapshot: [
         'frozen_mode' => InstrumentTypeRequirement::MODE_NOT_CONFIGURED,
-        'resolved_mode' => $resolved,
+        'resolved_mode' => null,
     ]);
 
-    expect(fn () => recordEnvironmentMeasurementService()->record(40, 1, '25', $connection))
-        ->toThrow(RecordCalibrationEnvironmentMeasurementException::class, 'An unresolved not-configured environment requirement cannot record a measurement.');
+    recordEnvironmentMeasurementService()->record(40, 1, '25', $connection);
 
-    expect($connection->table('calibration_environment_value')->count())->toBe(0);
-})->with([
-    'null resolved mode' => null,
-    'resolved mode outside required and optional' => 'mandatory',
-]);
+    expect($connection->table('calibration_environment_value')->count())->toBe(1)
+        ->and($connection->table('calibration_environment_value')->value('numeric_value'))->toBe('25')
+        ->and($connection->table('calibration_requirement_snapshot')->value('resolved_mode'))->toBeNull();
+});
 
-it('rejects a frozen environment mode outside the known requirement modes', function () {
+it('rejects an invalid frozen environment mode at the persistence boundary', function () {
     $connection = recordEnvironmentMeasurementConnection();
-    recordEnvironmentMeasurementSeed($connection, snapshot: [
+
+    expect(fn () => recordEnvironmentMeasurementSeed($connection, snapshot: [
         'frozen_mode' => 'mandatory',
         'resolved_mode' => InstrumentTypeRequirement::MODE_REQUIRED,
-    ]);
+    ]))->toThrow(QueryException::class);
 
-    expect(fn () => recordEnvironmentMeasurementService()->record(40, 1, '25', $connection))
-        ->toThrow(RecordCalibrationEnvironmentMeasurementException::class, 'The environment requirement mode cannot record a measurement.');
+    expect($connection->table('calibration_environment_value')->count())->toBe(0);
+});
+
+it('rejects an invalid resolved environment mode at the persistence boundary', function () {
+    $connection = recordEnvironmentMeasurementConnection();
+
+    expect(fn () => recordEnvironmentMeasurementSeed($connection, snapshot: [
+        'frozen_mode' => InstrumentTypeRequirement::MODE_NOT_CONFIGURED,
+        'resolved_mode' => 'mandatory',
+    ]))->toThrow(QueryException::class);
 
     expect($connection->table('calibration_environment_value')->count())->toBe(0);
 });

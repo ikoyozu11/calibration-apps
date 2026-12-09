@@ -153,6 +153,11 @@ class RecordCalibrationTestResult
     {
         $frozen = (string) $snapshot->frozen_mode;
         $resolved = $snapshot->resolved_mode !== null ? (string) $snapshot->resolved_mode : null;
+
+        if (! CalibrationSessionRequirementPolicy::isValidSnapshot($frozen, $resolved)) {
+            throw RecordCalibrationTestResultException::invalidEffectiveMode();
+        }
+
         $mode = CalibrationSessionRequirementPolicy::effectiveMode(
             InstrumentTypeRequirement::CATEGORY_TEST_PROFILE,
             $frozen,

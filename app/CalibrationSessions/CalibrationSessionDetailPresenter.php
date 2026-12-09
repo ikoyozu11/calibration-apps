@@ -10,7 +10,6 @@ use App\Models\CalibrationEnvironmentValue;
 use App\Models\CalibrationScope;
 use App\Models\CalibrationStandardUsage;
 use App\Models\InstrumentTypeRequirement;
-use App\TestColumns\ColumnFormula;
 use App\TestColumns\DurationValue;
 use App\TestColumns\NumericDisplay;
 use App\TestColumns\TestTableSnapshotBuilder;
@@ -927,14 +926,7 @@ final class CalibrationSessionDetailPresenter
             $dataType = (string) ($column['data_type'] ?? '');
             $stored = $rawByPoint[$testPointId][$columnKey] ?? null;
             $editable = $testPointId > 0
-                && ($source === 'engineer'
-                    || ($source === 'calculated'
-                        && ($column['formula_code'] ?? null) !== ColumnFormula::StandardMinusReading))
-                && in_array($column['completion_rule'] ?? null, [
-                    InstrumentTypeRequirement::MODE_REQUIRED,
-                    InstrumentTypeRequirement::MODE_OPTIONAL,
-                    InstrumentTypeRequirement::MODE_NOT_CONFIGURED,
-                ], true);
+                && CalibrationSessionResultEditability::isEditable($column);
 
             if ($source === 'template') {
                 $display = self::formatStoredValue($column, $templateValues[$columnKey] ?? null);
@@ -991,10 +983,6 @@ final class CalibrationSessionDetailPresenter
         }
 
         $stored = (string) $numeric;
-
-        if ($dataType === 'duration' && preg_match('/^-?\d+$/', $stored) === 1) {
-            return DurationValue::format((int) $stored, alwaysSigned: false);
-        }
 
         return $stored;
     }

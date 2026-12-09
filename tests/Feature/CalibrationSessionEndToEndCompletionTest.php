@@ -12,10 +12,12 @@ use App\CalibrationSessions\RecordCalibrationActivity;
 use App\CalibrationSessions\RecordCalibrationEnvironmentMeasurement;
 use App\CalibrationSessions\RecordCalibrationScopeRemarks;
 use App\CalibrationSessions\RecordCalibrationScopeRemarksException;
+use App\CalibrationSessions\RecordCalibrationSessionFields;
 use App\CalibrationSessions\RecordCalibrationStandardUsage;
 use App\CalibrationSessions\RecordCalibrationStandardUsageException;
 use App\CalibrationSessions\RecordCalibrationTestResult;
 use App\CalibrationSessions\RecordCalibrationTestResultException;
+use App\CalibrationSessions\RecordExternalCalibrationVendor;
 use App\CalibrationSessions\StartCalibrationException;
 use App\CalibrationSessions\StartCalibrationSession;
 use App\CalibrationSessions\StoreExternalCalibrationDocument;
@@ -118,6 +120,8 @@ function calibrationSessionE2eConnection(): Connection
             instrument_type_id INTEGER NOT NULL,
             calibration_provider_id INTEGER NULL,
             customer_id INTEGER NULL,
+            external_vendor_name VARCHAR NULL,
+            resume TEXT NULL,
             calibration_number VARCHAR NOT NULL UNIQUE,
             calibration_date TEXT NULL,
             calibration_due TEXT NULL,
@@ -874,6 +878,8 @@ it('completes a fully configured internal session through the existing services'
     $session = calibrationSessionE2eStart()->start(11, Calibration::METHOD_INTERNAL, $starterId, $connection);
     $calibrationId = (int) $session->calibration_id;
 
+    app(RecordCalibrationSessionFields::class)->resume($calibrationId, 'Instrument is suitable for use.', $connection);
+
     expect($session->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and($session->snapshot_instrument_name)->toBe('Gauge A')
         ->and($session->snapshot_instrument_type_name)->toBe('Pressure Gauge')
@@ -1015,6 +1021,9 @@ it('completes an external session after replacing the vendor PDF', function () {
 
     $session = calibrationSessionE2eStart()->start(11, Calibration::METHOD_EXTERNAL, $starterId, $connection);
     $calibrationId = (int) $session->calibration_id;
+
+    app(RecordExternalCalibrationVendor::class)->record($calibrationId, 'Acme Labs', $connection);
+    app(RecordCalibrationSessionFields::class)->resume($calibrationId, 'Calibration completed by the external laboratory.', $connection);
 
     expect($session->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and($session->calibration_method)->toBe(Calibration::METHOD_EXTERNAL)
@@ -1183,6 +1192,8 @@ it('keeps recorded evidence when complete is rejected for an unpinned test profi
     $calibrationId = (int) $session->calibration_id;
     calibrationSessionE2eSupport($connection, $calibrationId, true, $starterId);
 
+    app(RecordCalibrationSessionFields::class)->resume($calibrationId, 'Instrument is suitable for use.', $connection);
+
     expect(fn () => app(CompleteCalibrationSession::class)->complete($calibrationId, '2026-10-22', '2027-10-22', $connection))
         ->toThrow(CompleteCalibrationSessionException::class, 'Required test profile must be pinned.');
 
@@ -1205,7 +1216,7 @@ it('keeps recorded evidence when complete is rejected for an unpinned test profi
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
 });
 
-it('completes optional categories without standards, activities, or test tables', function () {
+it('rejects internal completion without standards and activities despite optional modes', function () {
     $connection = calibrationSessionE2eConnection();
     calibrationSessionE2eProvider($connection);
     $starterId = calibrationSessionE2eActor($connection);
@@ -1224,13 +1235,14 @@ it('completes optional categories without standards, activities, or test tables'
 
     app(RecordCalibrationEnvironmentMeasurement::class)->record($calibrationId, 1, '23.5', $connection);
     app(RecordCalibrationEnvironmentMeasurement::class)->record($calibrationId, 2, '55', $connection);
-    app(CompleteCalibrationSession::class)->complete($calibrationId, '2026-10-22', '2027-10-22', $connection);
+    expect(fn () => app(CompleteCalibrationSession::class)->complete($calibrationId, '2026-10-22', '2027-10-22', $connection))
+        ->toThrow(CompleteCalibrationSessionException::class, 'Required standards need at least one standard.');
 
-    $completed = calibrationSessionE2eRow($connection, $calibrationId);
+    $unchanged = calibrationSessionE2eRow($connection, $calibrationId);
 
-    expect($completed['session_status'])->toBe(Calibration::STATUS_COMPLETED)
-        ->and($completed['calibration_date'])->toBe('2026-10-22')
-        ->and($completed['calibration_due'])->toBe('2027-10-22')
+    expect($unchanged['session_status'])->toBe(Calibration::STATUS_IN_PROGRESS)
+        ->and($unchanged['calibration_date'])->toBeNull()
+        ->and($unchanged['calibration_due'])->toBeNull()
         ->and($connection->table('calibration_standard_usage')->count())->toBe(0)
         ->and($connection->table('calibration_activity')->count())->toBe(0)
         ->and($connection->table('calibration_scope')->count())->toBe(0)

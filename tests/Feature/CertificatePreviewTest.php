@@ -129,6 +129,7 @@ function createCertificatePreviewTestTables(): void
         $table->timestamp('created_at');
         $table->string('standard_range')->nullable();
         $table->string('standard_unit')->nullable();
+        $table->string('snapshot_instrument_name')->nullable();
     });
 
     Schema::create('test_profile', function (Blueprint $table): void {
@@ -569,6 +570,7 @@ it('renders environment and ordered standard usages without activities', functio
             'created_at' => '2026-06-12 09:00:00',
             'standard_range' => '198.1',
             'standard_unit' => 'mmWG',
+            'snapshot_instrument_name' => 'Frozen Pressure Drop Standard B',
         ],
         [
             'calibration_standard_usage_id' => 21,
@@ -580,6 +582,7 @@ it('renders environment and ordered standard usages without activities', functio
             'created_at' => '2026-06-12 09:00:00',
             'standard_range' => '99.0',
             'standard_unit' => 'mmWG',
+            'snapshot_instrument_name' => null,
         ],
     ]);
 
@@ -605,7 +608,7 @@ it('renders environment and ordered standard usages without activities', functio
             'Pressure Drop Standard A',
             '99.0',
             'First standard remark',
-            'Pressure Drop Standard B',
+            'Frozen Pressure Drop Standard B',
             '198.1',
             'Second standard remark',
         ])

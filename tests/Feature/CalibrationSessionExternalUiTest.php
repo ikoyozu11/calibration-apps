@@ -162,6 +162,21 @@ it('presents external recording progress with concise status messages', function
         ->toContain('Complete the following requirements before finalizing:');
 });
 
+it('keeps external completion readiness blocked while a deferred field is edited', function () {
+    externalUiArrange();
+    actingAsRole(ApplicationRoleName::Administrator);
+
+    externalUiSaveBaseline();
+
+    $page = calibrationSessionPinningUiPage()->set('externalVendorName', 'Updated Acme Labs');
+
+    expect($page->get('hasUnsavedChanges'))->toBeTrue()
+        ->and($page->instance()->externalFormStatusState())->toBe('dirty')
+        ->and($page->instance()->externalFormStatusTitle())->toBe('Unsaved changes')
+        ->and($page->instance()->externalCompletionBlockers())->toContain('Save Changes')
+        ->and($page->instance()->canCompleteExternalSession())->toBeTrue();
+});
+
 it('saves external fields and a pending certificate through one action', function () {
     externalUiArrange();
     actingAsRole(ApplicationRoleName::Administrator);

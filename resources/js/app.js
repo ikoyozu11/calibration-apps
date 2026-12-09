@@ -18,7 +18,7 @@ const toastDefaults = {
     toast: true,
     position: 'top-end',
     showConfirmButton: false,
-    timer: 3000,
+    timer: 4000,
     timerProgressBar: true,
     showCloseButton: true,
     closeButtonAriaLabel: 'Dismiss notification',
@@ -84,12 +84,12 @@ Swal.fire = (options = {}) => {
     });
 };
 
-const notificationKey = (type, message) => `${type}:${message}`;
+const notificationKey = (type, title, description = '') => `${type}:${title}:${description}`;
 const recentNotifications = new Map();
 const recentTerminalSuccesses = new Map();
 
-function notify(type, message) {
-    const key = notificationKey(type, message);
+function notify(type, title, description = '') {
+    const key = notificationKey(type, title, description);
     const now = Date.now();
     const lastShownAt = recentNotifications.get(key) ?? 0;
 
@@ -100,7 +100,9 @@ function notify(type, message) {
     recentNotifications.set(key, now);
     toast.fire({
         icon: type,
-        title: message,
+        title,
+        text: description || undefined,
+        timer: ['error', 'warning'].includes(type) ? 6000 : 4000,
     });
 }
 
@@ -112,7 +114,7 @@ function originatingModalForComponent(componentId) {
     const root = document.querySelector(`[wire\\:id="${CSS.escape(componentId)}"]`)
         ?? document.querySelector(`[data-component-id="${CSS.escape(componentId)}"]`);
     const panels = [...(root?.querySelectorAll('[role="dialog"]') ?? [])];
-    const panel = panels.find((candidate) => {
+    const dialog = panels.find((candidate) => {
         const styles = getComputedStyle(candidate);
 
         return styles.display !== 'none'
@@ -120,20 +122,24 @@ function originatingModalForComponent(componentId) {
             && candidate.getAttribute('aria-hidden') !== 'true';
     });
 
-    if (!panel) {
+    if (!dialog) {
         return null;
     }
 
+    const hasPresentationOverlay = dialog.parentElement?.getAttribute('role') === 'presentation';
+    const overlay = hasPresentationOverlay ? dialog.parentElement : dialog;
+    const panel = hasPresentationOverlay ? dialog : (dialog.firstElementChild ?? dialog);
+
     return {
-        overlay: panel.parentElement,
+        overlay,
         panel,
         activeElement: panel.contains(document.activeElement) ? document.activeElement : null,
         panelScrollTop: panel.scrollTop,
-        overlayScrollTop: panel.parentElement?.scrollTop ?? 0,
+        overlayScrollTop: overlay.scrollTop,
         panelAriaHidden: panel.getAttribute('aria-hidden'),
-        overlayAriaHidden: panel.parentElement?.getAttribute('aria-hidden') ?? null,
+        overlayAriaHidden: overlay.getAttribute('aria-hidden'),
         panelInert: panel.inert,
-        overlayInert: panel.parentElement?.inert ?? false,
+        overlayInert: overlay.inert,
     };
 }
 
@@ -159,46 +165,61 @@ function restoreOriginatingModal(suspension) {
         return;
     }
 
-    if (suspension.overlay.isConnected) {
-        suspension.overlay.classList.remove('instruments-desk-modal-suspended');
-        suspension.overlay.inert = suspension.overlayInert;
-
-        if (suspension.overlayAriaHidden === null) {
-            suspension.overlay.removeAttribute('aria-hidden');
-        } else {
-            suspension.overlay.setAttribute('aria-hidden', suspension.overlayAriaHidden);
+    const restoreElement = (element, ariaHidden, inert, scrollTop) => {
+        if (!element?.isConnected) {
+            return;
         }
 
-        suspension.overlay.scrollTop = suspension.overlayScrollTop;
-    }
+        element.classList.remove('instruments-desk-modal-suspended');
+        element.inert = inert;
 
-    if (suspension.panel.isConnected) {
-        suspension.panel.classList.remove('instruments-desk-modal-suspended');
-        suspension.panel.inert = suspension.panelInert;
-
-        if (suspension.panelAriaHidden === null) {
-            suspension.panel.removeAttribute('aria-hidden');
+        if (ariaHidden === null) {
+            element.removeAttribute('aria-hidden');
         } else {
-            suspension.panel.setAttribute('aria-hidden', suspension.panelAriaHidden);
+            element.setAttribute('aria-hidden', ariaHidden);
         }
 
-        suspension.panel.scrollTop = suspension.panelScrollTop;
+        element.scrollTop = scrollTop;
+    };
 
-        const focusTarget = suspension.activeElement?.isConnected
-            ? suspension.activeElement
-            : suspension.panel.querySelector('input, select, textarea, button');
+    restoreElement(suspension.overlay, suspension.overlayAriaHidden, suspension.overlayInert, suspension.overlayScrollTop);
 
-        focusTarget?.focus({ preventScroll: true });
+    if (suspension.panel !== suspension.overlay) {
+        restoreElement(suspension.panel, suspension.panelAriaHidden, suspension.panelInert, suspension.panelScrollTop);
     }
+
+    const focusTarget = suspension.activeElement?.isConnected
+        ? suspension.activeElement
+        : suspension.panel.querySelector('input, select, textarea, button');
+
+    focusTarget?.focus({ preventScroll: true });
 }
 
 function releaseOriginatingModal(suspension) {
-    if (!suspension) {
+    if (!suspension?.panel || !suspension.overlay) {
         return;
     }
 
-    suspension.overlay?.classList.remove('instruments-desk-modal-suspended');
-    suspension.panel?.classList.remove('instruments-desk-modal-suspended');
+    const releaseElement = (element, ariaHidden, inert) => {
+        if (!element?.isConnected) {
+            return;
+        }
+
+        element.classList.remove('instruments-desk-modal-suspended');
+        element.inert = inert;
+
+        if (ariaHidden === null) {
+            element.removeAttribute('aria-hidden');
+        } else {
+            element.setAttribute('aria-hidden', ariaHidden);
+        }
+    };
+
+    releaseElement(suspension.overlay, suspension.overlayAriaHidden, suspension.overlayInert);
+
+    if (suspension.panel !== suspension.overlay) {
+        releaseElement(suspension.panel, suspension.panelAriaHidden, suspension.panelInert);
+    }
 }
 
 function beginPrecisionProcessing(label) {
@@ -252,10 +273,13 @@ function precisionFeedbackIcon(type) {
         warning: '<path d="m12 4 8 15H4L12 4Z" /><path d="M12 9v4M12 16h.01" />',
         danger: '<path d="M6 7h12M9 7V5h6v2m-8 0 1 12h8l1-12M10 10v6M14 10v6" />',
         identity: '<circle cx="12" cy="8" r="3" /><path d="M5 20c.8-3.2 3.1-5 7-5s6.2 1.8 7 5" />',
+        'user-check': '<circle cx="9" cy="8" r="3" /><path d="M2.5 20c.7-3.1 2.9-5 6.5-5 1.6 0 2.9.3 4 1M15 16l2 2 4-4" />',
+        'user-x': '<circle cx="9" cy="8" r="3" /><path d="M2.5 20c.7-3.1 2.9-5 6.5-5 1.6 0 2.9.3 4 1M16 16l5 5M21 16l-5 5" />',
         assignment: '<path d="M7 12h10M12 7l5 5-5 5" /><path d="M4 5h5M4 19h5" />',
         archive: '<path d="M4 7h16v13H4zM3 4h18v3H3zM9 12h6" />',
         fork: '<path d="M6 4v7a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v3M6 4h5M6 4v5M18 20l-3-3 3-3" />',
         restore: '<path d="M4 7h16v13H4zM3 4h18v3H3zM9 13h6M12 10v6m0 0-2-2m2 2 2-2" />',
+        clear: '<path d="m7 16 7.5-7.5a2.12 2.12 0 0 1 3 0l1 1a2.12 2.12 0 0 1 0 3L11 20H5l-2-2 4-4Z" /><path d="m12 11 4 4M13 20h8" />',
     };
 
     return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[type] ?? paths.standard}</svg>`;
@@ -311,6 +335,12 @@ function precisionConfirmation({
 }
 
 function showPrecisionSuccess({ kind, tableNames = [], tableCount = 0, external = false, certificateSaved = false }) {
+    if (kind === 'calibration-saved') {
+        notify('success', 'Calibration Saved', 'All changes saved successfully. Session remains in progress.');
+
+        return;
+    }
+
     const isPinned = kind === 'test-tables-pinned';
     const safeTableNames = Array.isArray(tableNames)
         ? tableNames.filter((name) => typeof name === 'string' && name.trim() !== '')
@@ -358,6 +388,59 @@ function showPrecisionSuccess({ kind, tableNames = [], tableCount = 0, external 
         allowOutsideClick: false,
         allowEscapeKey: true,
         focusConfirm: true,
+    });
+}
+
+async function confirmCalibrationSave({ componentId, action }) {
+    if (typeof componentId !== 'string' || !['saveChanges', 'saveExternalChanges'].includes(action) || Swal.isVisible()) {
+        return;
+    }
+
+    const component = window.Livewire?.find(componentId);
+
+    if (!component) {
+        notify('error', 'The calibration session is no longer available.');
+
+        return;
+    }
+
+    let saving = false;
+
+    await Swal.fire({
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'save',
+            title: 'Save Calibration Changes?',
+            description: 'Are you sure you want to save all pending changes to this calibration session?',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Save scope',
+                body: 'All pending changes will be saved.<br>Session will remain in progress.',
+                icon: 'save',
+            }),
+            confirmButtonText: 'Yes, Save Changes',
+            cancelButtonText: 'Cancel',
+        }),
+        preConfirm: async () => {
+            if (saving) {
+                return undefined;
+            }
+
+            saving = true;
+            recordingSaveRevision = recordingClientEditRevision;
+            const restoreProcessing = beginPrecisionProcessing('Saving...');
+
+            try {
+                await component.call(action);
+
+                return true;
+            } catch (error) {
+                saving = false;
+                restoreProcessing();
+                Swal.showValidationMessage('The calibration changes could not be saved. Please try again.');
+
+                return undefined;
+            }
+        },
     });
 }
 
@@ -544,24 +627,20 @@ async function confirmExternalPdfUpload({ componentId, fileName, fileSize }) {
     let outcome = null;
     const sizeLabel = formatExternalPdfSize(Number(fileSize));
     const result = await Swal.fire({
-        icon: 'question',
-        title: 'Upload Certificate?',
-        html: `<p class="instruments-desk-swal-text">Are you sure you want to upload this external calibration certificate?</p><p class="instruments-desk-swal-text"><strong>${escapeHtml(fileName || 'Selected PDF')}</strong>${sizeLabel ? `<br>${escapeHtml(sizeLabel)}` : ''}</p>`,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Upload PDF',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'archive',
+            title: 'Upload Certificate?',
+            description: 'Upload this external calibration certificate to the current session?',
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Selected document',
+                body: `<strong>${escapeHtml(fileName || 'Selected PDF')}</strong>${sizeLabel ? `<br>${escapeHtml(sizeLabel)}` : ''}`,
+                icon: 'archive',
+            }),
+            confirmButtonText: 'Yes, Upload PDF',
+            cancelButtonText: 'Cancel',
+            showLoaderOnConfirm: true,
+        }),
         preConfirm: async () => {
             if (uploading) {
                 return undefined;
@@ -596,29 +675,11 @@ async function confirmExternalPdfUpload({ componentId, fileName, fileSize }) {
     });
 
     if (result.isConfirmed && outcome?.success === true) {
-        await Swal.fire({
-            icon: 'success',
-            title: 'Upload Successful!',
-            text: 'Certificate PDF has been uploaded successfully.',
-            customClass: {
-                popup: 'instruments-desk-swal-modal',
-                title: 'instruments-desk-swal-title',
-                confirmButton: 'instruments-desk-swal-confirm',
-            },
-        });
+        notify('success', 'Certificate Uploaded', 'External certificate PDF uploaded successfully.');
     }
 
     if (result.isConfirmed && outcome?.success === false) {
-        await Swal.fire({
-            icon: 'error',
-            title: 'Upload Failed',
-            text: outcome.message,
-            customClass: {
-                popup: 'instruments-desk-swal-modal',
-                title: 'instruments-desk-swal-title',
-                confirmButton: 'instruments-desk-swal-confirm',
-            },
-        });
+        notify('error', 'Upload Failed', outcome.message);
     }
 
     return result;
@@ -640,24 +701,20 @@ async function confirmExternalPdfRemoval({ componentId, documentId, fileName }) 
     let removing = false;
     let outcome = null;
     const result = await Swal.fire({
-        icon: 'warning',
-        title: 'Remove PDF?',
-        html: `<p class="instruments-desk-swal-text">This PDF will be removed from the active calibration document. The file will remain available in document history.</p><p class="instruments-desk-swal-text"><strong>${escapeHtml(fileName || 'Selected PDF')}</strong></p>`,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Remove PDF',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive',
+            icon: 'danger',
+            title: 'Remove PDF?',
+            description: `Remove <strong>${escapeHtml(fileName || 'Selected PDF')}</strong> from the current Calibration Session?`,
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Document history',
+                body: 'The document will be removed from the active session. Its historical record will be retained.',
+                tone: 'warning',
+                icon: 'archive',
+            }),
+            confirmButtonText: 'Remove PDF',
+            cancelButtonText: 'Cancel',
+        }),
         preConfirm: async () => {
             if (removing) {
                 return undefined;
@@ -691,29 +748,11 @@ async function confirmExternalPdfRemoval({ componentId, documentId, fileName }) 
     });
 
     if (result.isConfirmed && outcome?.success === true) {
-        await Swal.fire({
-            icon: 'success',
-            title: 'PDF Removed Successfully!',
-            text: 'The active PDF was removed and remains available in document history.',
-            customClass: {
-                popup: 'instruments-desk-swal-modal',
-                title: 'instruments-desk-swal-title',
-                confirmButton: 'instruments-desk-swal-confirm',
-            },
-        });
+        notify('success', 'Certificate Removed', 'The active external certificate has been removed.');
     }
 
     if (result.isConfirmed && outcome?.success === false) {
-        await Swal.fire({
-            icon: 'error',
-            title: 'PDF Removal Failed',
-            text: outcome.message,
-            customClass: {
-                popup: 'instruments-desk-swal-modal',
-                title: 'instruments-desk-swal-title',
-                confirmButton: 'instruments-desk-swal-confirm',
-            },
-        });
+        notify('error', 'Removal Failed', outcome.message);
     }
 
     return result;
@@ -1337,7 +1376,7 @@ async function confirmCancellation({ componentId, hasUnsavedChanges = false }) {
     }
 }
 
-async function confirmUserStatusChange({ componentId, userId, userName, activate = false }) {
+async function confirmUserStatusChange({ componentId, userId, userName, username, activate = false }) {
     if (typeof componentId !== 'string' || !Number.isInteger(Number(userId)) || Swal.isVisible()) {
         return;
     }
@@ -1350,43 +1389,42 @@ async function confirmUserStatusChange({ componentId, userId, userName, activate
         return;
     }
 
-    const action = activate ? 'activate' : 'deactivate';
     const actionLabel = activate ? 'Activate User' : 'Deactivate User';
-    const description = activate
-        ? 'This user will be able to access Instruments Desk again using their existing credentials.'
-        : 'This user will no longer be able to access Instruments Desk until their account is reactivated.';
     let processing = false;
+    let restoreProcessing = () => {};
 
     await Swal.fire({
-        icon: activate ? 'success' : 'warning',
-        title: `${activate ? 'Activate' : 'Deactivate'} User?`,
-        html: `<p class="instruments-desk-swal-text">Are you sure you want to ${action} <strong>${escapeHtml(userName ?? 'this user')}</strong>?</p><p class="instruments-desk-swal-text">${description}</p>`,
-        showCancelButton: true,
-        confirmButtonText: actionLabel,
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        showLoaderOnConfirm: true,
-        allowOutsideClick: () => !Swal.isLoading(),
-        allowEscapeKey: () => !Swal.isLoading(),
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: activate ? 'standard' : 'destructive',
+            icon: activate ? 'user-check' : 'user-x',
+            title: `${activate ? 'Activate' : 'Deactivate'} User?`,
+            description: `Are you sure you want to ${activate ? 'activate' : 'deactivate'} this user account?`,
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Account access',
+                body: `<strong>${escapeHtml(userName ?? 'Selected user')}</strong><br><span>Username: ${escapeHtml(username ?? 'Unavailable')}</span><br><span>${activate
+                    ? 'This user will be able to access Instruments Desk according to their assigned role and permissions.'
+                    : 'This user will no longer be able to access Instruments Desk. Existing records and historical activities will be retained.'}</span>`,
+                tone: activate ? 'info' : 'warning',
+                icon: activate ? 'user-check' : 'user-x',
+            }),
+            confirmButtonText: actionLabel,
+            cancelButtonText: 'Cancel',
+            showLoaderOnConfirm: false,
+        }),
         preConfirm: async () => {
             if (processing) {
                 return undefined;
             }
 
             processing = true;
+            const action = activate ? 'activate' : 'deactivate';
+            restoreProcessing = beginPrecisionProcessing(`${activate ? 'Activating' : 'Deactivating'}...`);
 
             try {
                 await component.call('toggleStatus', Number(userId));
             } catch (error) {
                 processing = false;
+                restorePrecisionProcessing();
                 Swal.showValidationMessage(`The user could not be ${action}d. Please try again.`);
 
                 return undefined;
@@ -1397,27 +1435,30 @@ async function confirmUserStatusChange({ componentId, userId, userName, activate
     });
 }
 
-async function confirmCertificateRefresh(form, message) {
+async function confirmCertificateRefresh(form, message, certificateNumber = '') {
     if (!(form instanceof HTMLFormElement) || Swal.isVisible()) {
         return;
     }
 
+    const existingCertificate = typeof certificateNumber === 'string' && certificateNumber.trim() !== '';
     const result = await Swal.fire({
-        icon: 'question',
-        title: 'Update Certificate?',
-        text: message,
-        showCancelButton: true,
-        confirmButtonText: 'Yes, Update',
-        cancelButtonText: 'Cancel',
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'restore',
+            title: existingCertificate ? 'Update Certificate?' : 'Generate Certificate?',
+            description: existingCertificate
+                ? 'Update the certificate using the latest template?'
+                : escapeHtml(message || 'The certificate will be generated from the completed session snapshots.'),
+            infoHtml: precisionFeedbackPanel({
+                heading: existingCertificate ? 'Revision history' : 'Certificate source',
+                body: existingCertificate
+                    ? `Certificate Number: <strong>${escapeHtml(certificateNumber)}</strong><br>The current PDF will remain available in revision history. The certificate number will remain unchanged.`
+                    : 'The certificate will be generated from the completed session snapshots.',
+                icon: 'restore',
+            }),
+            confirmButtonText: existingCertificate ? 'Yes, Update' : 'Generate Certificate',
+            cancelButtonText: 'Cancel',
+        }),
     });
 
     if (result.isConfirmed) {
@@ -1715,21 +1756,20 @@ async function confirmCompletion({ componentId, completionMethod, completionType
 
 async function confirmActivityRemoval({ componentId, activityId, activityName, title, text, confirmText, cancelText }) {
     const result = await Swal.fire({
-        icon: 'warning',
-        title,
-        text: text ?? `Remove ${activityName ?? 'this activity'} from the calibration session?`,
-        showCancelButton: true,
-        confirmButtonText: confirmText,
-        cancelButtonText: cancelText,
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive',
+            icon: 'assignment',
+            title: 'Remove Activity?',
+            description: `Remove <strong>${escapeHtml(activityName || 'this activity')}</strong> from the current Calibration Session?`,
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Session only',
+                body: 'The Master Activity record will remain unchanged. Changes will be applied when you save.',
+                tone: 'warning',
+                icon: 'assignment',
+            }),
+            confirmButtonText: 'Remove Activity',
+            cancelButtonText: 'Cancel',
+        }),
     });
 
     if (!result.isConfirmed || typeof componentId !== 'string') {
@@ -1750,21 +1790,20 @@ async function confirmActivityRemoval({ componentId, activityId, activityName, t
 
 async function confirmStandardRemoval({ componentId, standardId, standardName, title, text, confirmText, cancelText }) {
     const result = await Swal.fire({
-        icon: 'warning',
-        title,
-        text: text ?? `Remove ${standardName ?? 'this standard'} from the selection?`,
-        showCancelButton: true,
-        confirmButtonText: confirmText,
-        cancelButtonText: cancelText,
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive',
+            icon: 'assignment',
+            title: 'Remove Standard?',
+            description: `Remove <strong>${escapeHtml(standardName || 'this standard')}</strong> from the current Calibration Session?`,
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Session only',
+                body: 'The master Standard and Instrument Type assignment will remain unchanged. Changes will be applied when you save.',
+                tone: 'warning',
+                icon: 'assignment',
+            }),
+            confirmButtonText: 'Remove Standard',
+            cancelButtonText: 'Cancel',
+        }),
     });
 
     if (!result.isConfirmed || typeof componentId !== 'string') {
@@ -1800,7 +1839,7 @@ async function confirmStandardAssignmentRemoval({ componentId, assignmentId, sta
     let restoreProcessing = () => {};
     const result = await Swal.fire({
         ...precisionConfirmation({
-            variant: 'destructive test-component-destructive',
+            variant: 'destructive',
             icon: 'assignment',
             title: 'Remove Standard Assignment?',
             description: `Remove <strong>${escapeHtml(standardName || 'this standard')}</strong> from the current Instrument Type?`,
@@ -2781,21 +2820,19 @@ async function confirmStandardDiscard({ componentId }) {
 
 async function confirmTemplateRecovery({ componentId, scopeId, title, text, confirmText, cancelText }) {
     const result = await Swal.fire({
-        icon: 'warning',
-        title,
-        text,
-        showCancelButton: true,
-        confirmButtonText: confirmText,
-        cancelButtonText: cancelText,
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'standard',
+            icon: 'restore',
+            title: title?.endsWith('?') ? title : `${title ?? 'Recover Template Values'}?`,
+            description: escapeHtml(text ?? 'Copy the missing template values into the frozen Test Table snapshot.'),
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Frozen Test Table snapshot',
+                body: `Scope ${Number(scopeId)}`,
+                icon: 'restore',
+            }),
+            confirmButtonText: confirmText ?? 'Recover Values',
+            cancelButtonText: cancelText ?? 'Cancel',
+        }),
     });
 
     if (!result.isConfirmed || typeof componentId !== 'string') {
@@ -2815,21 +2852,20 @@ async function confirmTemplateRecovery({ componentId, scopeId, title, text, conf
 
 async function confirmTestResultClear({ componentId, calibrationScopeId, testPointId, columnKey, title, text, confirmText, cancelText }) {
     const result = await Swal.fire({
-        icon: 'warning',
-        title,
-        text,
-        showCancelButton: true,
-        confirmButtonText: confirmText,
-        cancelButtonText: cancelText,
-        reverseButtons: true,
-        focusCancel: true,
-        customClass: {
-            popup: 'instruments-desk-swal-modal',
-            title: 'instruments-desk-swal-title',
-            htmlContainer: 'instruments-desk-swal-text',
-            confirmButton: 'instruments-desk-swal-confirm',
-            cancelButton: 'instruments-desk-swal-cancel',
-        },
+        ...precisionConfirmation({
+            variant: 'destructive',
+            icon: 'clear',
+            title: 'Clear Test Result?',
+            description: escapeHtml(text ?? 'Clear this saved test result?'),
+            infoHtml: precisionFeedbackPanel({
+                heading: 'Saved result',
+                body: `Test point ${Number(testPointId)} · ${escapeHtml(columnKey || 'Selected result')}`,
+                tone: 'warning',
+                icon: 'clear',
+            }),
+            confirmButtonText: confirmText ?? 'Clear Result',
+            cancelButtonText: cancelText ?? 'Keep Result',
+        }),
     });
 
     if (!result.isConfirmed || typeof componentId !== 'string') {
@@ -3642,12 +3678,21 @@ async function confirmTestColumnRemoval({ componentId, profileId, columnId, prof
     });
 }
 
-function registerColumnDragAndDrop() {
-    if (window.__instrumentsDeskColumnDragRegistered) {
+function registerSortableDragAndDrop({
+    registrationKey,
+    listSelector,
+    itemSelector,
+    idAttribute,
+    componentMethod,
+    buildArguments,
+    successMessage,
+    errorMessage,
+}) {
+    if (window[registrationKey]) {
         return;
     }
 
-    window.__instrumentsDeskColumnDragRegistered = true;
+    window[registrationKey] = true;
     let draggedItem = null;
     let draggedList = null;
     let draggedOriginalOrder = null;
@@ -3659,16 +3704,16 @@ function registerColumnDragAndDrop() {
     };
 
     document.addEventListener('dragstart', (event) => {
-        const item = event.target.closest('[data-column-sort-item]');
+        const item = event.target.closest(itemSelector);
 
         if (!item) {
             return;
         }
 
         draggedItem = item;
-        draggedList = item.closest('[data-column-sort-list]');
+        draggedList = item.closest(listSelector);
         draggedOriginalOrder = draggedList
-            ? [...draggedList.querySelectorAll('[data-column-sort-item]')].map((column) => Number(column.dataset.columnId))
+            ? [...draggedList.querySelectorAll(itemSelector)].map((sortableItem) => Number(sortableItem.dataset[idAttribute]))
             : null;
         item.classList.add('opacity-50');
         item.setAttribute('aria-grabbed', 'true');
@@ -3686,8 +3731,8 @@ function registerColumnDragAndDrop() {
     });
 
     document.addEventListener('dragover', (event) => {
-        const list = event.target.closest('[data-column-sort-list]');
-        const target = event.target.closest('[data-column-sort-item]');
+        const list = event.target.closest(listSelector);
+        const target = event.target.closest(itemSelector);
 
         if (!list || !draggedItem || !list.contains(draggedItem)) {
             return;
@@ -3718,9 +3763,9 @@ function registerColumnDragAndDrop() {
     });
 
     document.addEventListener('drop', async (event) => {
-        const list = event.target.closest('[data-column-sort-list]');
+        const list = event.target.closest(listSelector);
 
-        if (!list || !draggedItem || list.dataset.reordering === 'true') {
+        if (!list || !draggedItem || draggedList !== list || list.dataset.reordering === 'true') {
             return;
         }
 
@@ -3729,35 +3774,86 @@ function registerColumnDragAndDrop() {
         list.dataset.reordering = 'true';
 
         const component = window.Livewire?.find(list.dataset.componentId);
-        const profileId = Number(list.dataset.profileId);
-        const items = [...list.querySelectorAll('[data-column-sort-item]')];
-        const currentOrder = items.map((item) => Number(item.dataset.columnId));
+        const items = [...list.querySelectorAll(itemSelector)];
+        const currentOrder = items.map((item) => Number(item.dataset[idAttribute]));
         const originalOrder = draggedOriginalOrder ?? currentOrder;
 
-        if (!component || !Number.isInteger(profileId) || currentOrder.length < 1) {
+        if (!component || currentOrder.some((id) => !Number.isInteger(id) || id < 1)) {
             list.dataset.reordering = 'false';
 
             return;
         }
 
-        try {
-            await component.call('reorderTestColumns', profileId, currentOrder);
-            notify('success', 'Column order updated.');
-        } catch (error) {
-            const itemMap = new Map(items.map((item) => [Number(item.dataset.columnId), item]));
+        const restoreOrder = () => {
+            const itemMap = new Map(items.map((item) => [Number(item.dataset[idAttribute]), item]));
 
-            originalOrder.forEach((columnId) => {
-                const item = itemMap.get(columnId);
+            originalOrder.forEach((itemId) => {
+                const item = itemMap.get(itemId);
 
                 if (item) {
                     list.append(item);
                 }
             });
+        };
 
-            notify('error', 'The column order could not be saved. Refresh the page and try again.');
+        try {
+            const result = await component.call(componentMethod, ...buildArguments(list, currentOrder, originalOrder));
+
+            if (result === false) {
+                restoreOrder();
+
+                return;
+            }
+
+            if (successMessage) {
+                notify('success', successMessage);
+            }
+        } catch (error) {
+            restoreOrder();
+
+            if (errorMessage) {
+                notify('error', errorMessage);
+            }
         } finally {
             list.dataset.reordering = 'false';
         }
+    });
+}
+
+function registerColumnDragAndDrop() {
+    registerSortableDragAndDrop({
+        registrationKey: '__instrumentsDeskColumnDragRegistered',
+        listSelector: '[data-column-sort-list]',
+        itemSelector: '[data-column-sort-item]',
+        idAttribute: 'columnId',
+        componentMethod: 'reorderTestColumns',
+        buildArguments: (list, currentOrder) => [Number(list.dataset.profileId), currentOrder],
+        successMessage: 'Column order updated.',
+        errorMessage: 'The column order could not be saved. Refresh the page and try again.',
+    });
+}
+
+function registerStandardDragAndDrop() {
+    registerSortableDragAndDrop({
+        registrationKey: '__instrumentsDeskStandardDragRegistered',
+        listSelector: '[data-standard-assignment-sort-list]',
+        itemSelector: '[data-standard-assignment-sort-item]',
+        idAttribute: 'assignmentId',
+        componentMethod: 'reorderStandardAssignments',
+        buildArguments: (list, currentOrder, originalOrder) => [currentOrder, originalOrder],
+        successMessage: null,
+        errorMessage: 'Unable to save standard order. Please review the current order and try again.',
+    });
+
+    registerSortableDragAndDrop({
+        registrationKey: '__instrumentsDeskSessionStandardDragRegistered',
+        listSelector: '[data-session-standard-sort-list]',
+        itemSelector: '[data-session-standard-sort-item]',
+        idAttribute: 'standardId',
+        componentMethod: 'reorderDraftStandards',
+        buildArguments: (list, currentOrder, originalOrder) => [currentOrder, originalOrder],
+        successMessage: null,
+        errorMessage: 'The standard order could not be staged. Your draft remains unsaved.',
     });
 }
 
@@ -3768,7 +3864,7 @@ function registerLivewireNotifications() {
 
     window.__instrumentsDeskNotificationsRegistered = true;
 
-    window.Livewire.on('instruments-desk-notification', ({ type, message }) => {
+    window.Livewire.on('instruments-desk-notification', ({ type, message, title, description }) => {
         if (pendingExternalPdfUpload !== null && type === 'error') {
             resolveExternalPdfUpload({ success: false, message });
 
@@ -3785,7 +3881,10 @@ function registerLivewireNotifications() {
             return;
         }
 
-        notify(type, message);
+        const notificationTitle = title || message || 'Notification';
+        const notificationDescription = description || (title ? message : '');
+
+        notify(type, notificationTitle, notificationDescription);
     });
 
     window.Livewire.on('instruments-desk-calibration-saved', (payload = {}) => {
@@ -3946,6 +4045,7 @@ function registerLivewireNotifications() {
     });
 
     registerColumnDragAndDrop();
+    registerStandardDragAndDrop();
 }
 
 function closeResponsiveNavigation({ restoreFocus = false } = {}) {
@@ -4125,6 +4225,7 @@ function registerUserStatusConfirmation() {
             componentId: root?.dataset.componentId,
             userId: button.dataset.userId,
             userName: button.dataset.userName,
+            username: button.dataset.userUsername,
             activate: button.dataset.userAction === 'activate',
         });
     });
@@ -4148,8 +4249,33 @@ function registerCertificateRefreshConfirmation() {
         void confirmCertificateRefresh(
             button.closest('form'),
             button.dataset.confirmMessage ?? 'The current PDF will remain available in revision history.',
+            button.dataset.certificateNumber ?? '',
         );
     });
+}
+
+function registerCalibrationSaveConfirmation() {
+    if (window.__instrumentsDeskCalibrationSaveConfirmationRegistered) {
+        return;
+    }
+
+    window.__instrumentsDeskCalibrationSaveConfirmationRegistered = true;
+
+    document.addEventListener('click', (event) => {
+        const button = event.target.closest?.('[data-calibration-save-confirm]');
+
+        if (!button || button.disabled) {
+            return;
+        }
+
+        const root = button.closest('[data-component-id]');
+        const action = button.dataset.calibrationSaveAction;
+        const componentId = root?.dataset.componentId;
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void confirmCalibrationSave({ componentId, action });
+    }, true);
 }
 
 function prefersReducedMotion() {
@@ -4843,15 +4969,20 @@ let recordingNavigationBypass = false;
 let recordingBeforeUnloadAttached = false;
 let recordingClientEditRevision = 0;
 let recordingSaveRevision = null;
+let recordingClientPresentationRoot = null;
+let recordingClientPresentationBaseline = null;
 
 function resetCalibrationRecordingClientTracking() {
     recordingClientEditRevision = 0;
     recordingSaveRevision = null;
+    recordingClientPresentationRoot = null;
+    recordingClientPresentationBaseline = null;
 
     const root = calibrationRecordingRoot();
 
     if (root) {
         delete root.dataset.calibrationRecordingClientDirty;
+        synchronizeCalibrationRecordingPresentation(root);
     }
 
     synchronizeCalibrationRecordingBeforeUnload();
@@ -4866,6 +4997,91 @@ function calibrationRecordingIsDirty(root = calibrationRecordingRoot()) {
         && (root.dataset.calibrationRecordingDirty === 'true'
             || root.dataset.calibrationRecordingProcessing === 'true'
             || root.dataset.calibrationRecordingClientDirty === 'true');
+}
+
+function calibrationRecordingEditableSnapshot(root) {
+    return [...root.querySelectorAll('[data-calibration-recording-pending-input]')]
+        .filter((input) => !input.disabled && !input.readOnly)
+        .map((input) => ({
+            key: input.id || input.getAttribute('wire:model') || input.name || input.type,
+            value: ['checkbox', 'radio'].includes(input.type) ? input.checked : input.value,
+        }));
+}
+
+function calibrationRecordingClientInputHasChanges(root) {
+    const currentSnapshot = JSON.stringify(calibrationRecordingEditableSnapshot(root));
+
+    if (recordingClientPresentationRoot !== root || recordingClientPresentationBaseline === null) {
+        recordingClientPresentationRoot = root;
+        recordingClientPresentationBaseline = currentSnapshot;
+
+        return false;
+    }
+
+    return currentSnapshot !== recordingClientPresentationBaseline;
+}
+
+function synchronizeCalibrationRecordingPresentation(root = calibrationRecordingRoot()) {
+    if (!root) {
+        return;
+    }
+
+    const clientInputDirty = calibrationRecordingClientInputHasChanges(root);
+
+    if (clientInputDirty) {
+        root.dataset.calibrationRecordingClientDirty = 'true';
+    } else {
+        delete root.dataset.calibrationRecordingClientDirty;
+    }
+
+    const isDirty = calibrationRecordingIsDirty(root);
+    const isProcessing = root.dataset.calibrationRecordingProcessing === 'true';
+
+    root.querySelectorAll('[data-calibration-recording-save-button]').forEach((button) => {
+        const canSave = button.dataset.calibrationRecordingSaveEligible === 'true';
+
+        button.disabled = !canSave || !isDirty || isProcessing;
+    });
+
+    root.querySelectorAll('[data-calibration-recording-complete-button]').forEach((button) => {
+        const canComplete = button.dataset.calibrationRecordingCompleteEligible === 'true';
+
+        button.disabled = !canComplete || isDirty || isProcessing;
+    });
+
+    const clientOnlyDirty = clientInputDirty
+        && root.dataset.calibrationRecordingDirty !== 'true'
+        && !isProcessing;
+    const title = root.querySelector('[data-calibration-recording-status-title]');
+    const text = root.querySelector('[data-calibration-recording-status-text]');
+    const icon = root.querySelector('[data-calibration-recording-status-icon]');
+
+    if (title && text) {
+        title.textContent = clientOnlyDirty
+            ? 'Unsaved changes'
+            : (title.dataset.calibrationRecordingStatusTitle || title.textContent.trim());
+        text.textContent = clientOnlyDirty
+            ? 'Save your changes before completing this session.'
+            : (text.dataset.calibrationRecordingStatusText || text.textContent.trim());
+    }
+
+    if (icon) {
+        if (clientOnlyDirty) {
+            icon.classList.remove('bg-emerald-50', 'text-emerald-700', 'bg-slate-100', 'text-slate-600', 'bg-brand-soft', 'text-brand', 'text-navy');
+            icon.classList.add('bg-amber-50', 'text-amber-700');
+        } else if (icon.dataset.calibrationRecordingStatusIconClass) {
+            icon.className = icon.dataset.calibrationRecordingStatusIconClass;
+        }
+    }
+}
+
+function synchronizeCalibrationRecordingClientInputState(root = calibrationRecordingRoot()) {
+    if (!root) {
+        return;
+    }
+
+    synchronizeCalibrationRecordingPresentation(root);
+    synchronizeCalibrationRecordingBeforeUnload();
 }
 
 function calibrationRecordingTargetUrl(url) {
@@ -4908,10 +5124,8 @@ function markCalibrationRecordingClientEdit() {
     const root = calibrationRecordingRoot();
 
     if (root) {
-        root.dataset.calibrationRecordingClientDirty = 'true';
+        synchronizeCalibrationRecordingClientInputState(root);
     }
-
-    synchronizeCalibrationRecordingBeforeUnload();
 }
 
 function synchronizeCalibrationRecordingBeforeUnload() {
@@ -5017,7 +5231,11 @@ function registerCalibrationRecordingNavigationProtection() {
     document.addEventListener('input', (event) => {
         const root = calibrationRecordingRoot();
 
-        if (root && root.contains(event.target) && !event.target.readOnly && !event.target.disabled) {
+        if (root
+            && root.contains(event.target)
+            && event.target.matches?.('[data-calibration-recording-pending-input]')
+            && !event.target.readOnly
+            && !event.target.disabled) {
             markCalibrationRecordingClientEdit();
         }
     }, true);
@@ -5025,7 +5243,11 @@ function registerCalibrationRecordingNavigationProtection() {
     document.addEventListener('change', (event) => {
         const root = calibrationRecordingRoot();
 
-        if (root && root.contains(event.target) && !event.target.readOnly && !event.target.disabled) {
+        if (root
+            && root.contains(event.target)
+            && event.target.matches?.('[data-calibration-recording-pending-input]')
+            && !event.target.readOnly
+            && !event.target.disabled) {
             markCalibrationRecordingClientEdit();
         }
     }, true);
@@ -5100,14 +5322,19 @@ function registerCalibrationRecordingNavigationProtection() {
         const root = calibrationRecordingRoot();
 
         if (!root) {
+            recordingClientPresentationRoot = null;
+            recordingClientPresentationBaseline = null;
             synchronizeCalibrationRecordingBeforeUnload();
 
             return;
         }
 
+        const canReconcileClientInput = recordingSaveRevision === null
+            || recordingSaveRevision === recordingClientEditRevision;
+
         if (root.dataset.calibrationRecordingDirty === 'false'
             && root.dataset.calibrationRecordingProcessing === 'false') {
-            if (recordingSaveRevision === null || recordingSaveRevision === recordingClientEditRevision) {
+            if (canReconcileClientInput) {
                 delete root.dataset.calibrationRecordingClientDirty;
             }
 
@@ -5118,6 +5345,13 @@ function registerCalibrationRecordingNavigationProtection() {
             recordingSaveRevision = null;
         }
 
+        if (canReconcileClientInput) {
+            recordingClientPresentationRoot = root;
+            recordingClientPresentationBaseline = JSON.stringify(calibrationRecordingEditableSnapshot(root));
+        }
+
+        synchronizeCalibrationRecordingPresentation(root);
+
         synchronizeCalibrationRecordingBeforeUnload();
     });
 
@@ -5125,6 +5359,14 @@ function registerCalibrationRecordingNavigationProtection() {
         clearRecordingNavigationBypass();
         resetCalibrationRecordingClientTracking();
     });
+
+    const root = calibrationRecordingRoot();
+
+    if (root) {
+        recordingClientPresentationRoot = root;
+        recordingClientPresentationBaseline = JSON.stringify(calibrationRecordingEditableSnapshot(root));
+        synchronizeCalibrationRecordingPresentation(root);
+    }
 
     synchronizeCalibrationRecordingBeforeUnload();
 }
@@ -6259,6 +6501,7 @@ document.addEventListener('DOMContentLoaded', registerMobileNavigation);
 document.addEventListener('DOMContentLoaded', registerSidebarCollapse);
 document.addEventListener('DOMContentLoaded', registerEntranceAnimationNavigation);
 document.addEventListener('DOMContentLoaded', registerCalibrationRecordingNavigationProtection);
+document.addEventListener('DOMContentLoaded', registerCalibrationSaveConfirmation);
 document.addEventListener('DOMContentLoaded', initializeStartCalibrationAnimations);
 document.addEventListener('DOMContentLoaded', synchronizeContextualBreadcrumb);
 document.addEventListener('DOMContentLoaded', registerCertificateRefreshConfirmation);
@@ -6279,6 +6522,7 @@ document.addEventListener('DOMContentLoaded', initializeTestComponentsAnimations
 document.addEventListener('DOMContentLoaded', initializeInstrumentStandardsAnimations);
 document.addEventListener('livewire:navigated', registerMobileNavigation);
 document.addEventListener('livewire:navigated', registerCalibrationRecordingNavigationProtection);
+document.addEventListener('livewire:navigated', registerCalibrationSaveConfirmation);
 document.addEventListener('livewire:navigated', registerSidebarCollapse);
 document.addEventListener('livewire:navigated', synchronizeContextualBreadcrumb);
 document.addEventListener('livewire:updated', synchronizeContextualBreadcrumb);

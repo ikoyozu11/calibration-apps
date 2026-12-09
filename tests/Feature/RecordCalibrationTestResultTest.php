@@ -695,10 +695,9 @@ it('rejects a not-configured column', function () {
     $connection = recordCalibrationTestResultConnection();
     recordCalibrationTestResultSeed($connection);
 
-    expect(fn () => recordCalibrationTestResultService()->record(40, 8, 11, 'spare', '1', $connection))
-        ->toThrow(RecordCalibrationTestResultException::class, 'A not-configured test component cannot be entered.');
+    recordCalibrationTestResultService()->record(40, 8, 11, 'spare', '1', $connection);
 
-    expect($connection->table('calibration_result_value')->count())->toBe(0);
+    expect($connection->table('calibration_result_value')->value('numeric_value'))->toBe('1');
 });
 
 it('applies the frozen data type when an existing cell is updated', function () {
@@ -986,8 +985,9 @@ it('rejects an unresolved not-configured test profile requirement', function () 
         'resolved_mode' => null,
     ]);
 
-    expect(fn () => recordCalibrationTestResultService()->record(40, 8, 11, 'reading', '1', $connection))
-        ->toThrow(RecordCalibrationTestResultException::class, 'An unresolved not-configured test profile requirement cannot record a test result.');
+    recordCalibrationTestResultService()->record(40, 8, 11, 'reading', '1', $connection);
+
+    expect($connection->table('calibration_result_value')->value('numeric_value'))->toBe('1');
 });
 
 it('rejects an invalid frozen requirement mode', function () {
@@ -1035,9 +1035,8 @@ it('keeps a frozen required mode when the resolved mode is not configured', func
         'resolved_mode' => InstrumentTypeRequirement::MODE_NOT_CONFIGURED,
     ]);
 
-    recordCalibrationTestResultService()->record(40, 8, 11, 'reading', '1', $connection);
-
-    expect($connection->table('calibration_result_value')->value('numeric_value'))->toBe('1');
+    expect(fn () => recordCalibrationTestResultService()->record(40, 8, 11, 'reading', '1', $connection))
+        ->toThrow(RecordCalibrationTestResultException::class, 'The test profile requirement mode cannot record a test result.');
 });
 
 it('rejects a calibration that is not internal', function (string $method) {

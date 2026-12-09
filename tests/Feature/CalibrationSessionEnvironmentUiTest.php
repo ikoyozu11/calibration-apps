@@ -58,6 +58,13 @@ function environmentUiSave(int $parameterId, string $value): mixed
         ->call('saveEnvironmentMeasurement', $parameterId);
 }
 
+function environmentUiGlobalSave(int $parameterId, string $value): mixed
+{
+    return calibrationSessionPinningUiPage()
+        ->set('environmentInputs.'.$parameterId, $value)
+        ->call('saveChanges');
+}
+
 function environmentUiValue(int $parameterId): ?object
 {
     return DB::table('calibration_environment_value')
@@ -72,18 +79,13 @@ it('renders frozen parameter identity, units, types, and required indicators', f
     $this->get(route('calibrations.show', 5))
         ->assertOk()
         ->assertSee('Temperature')
-        ->assertSee('temperature')
         ->assertSee('°C')
-        ->assertSee('numeric')
-        ->assertSee('required')
         ->assertSee('Relative Humidity')
-        ->assertSee('relative_humidity')
         ->assertSee('%RH')
         ->assertSee('Condition')
-        ->assertSee('optional')
         ->assertSee('23.5')
-        ->assertSee('Required value missing')
-        ->assertSee('Save')
+        ->assertSee('calibration-required-indicator')
+        ->assertSee('Save Changes')
         ->assertDontSee('Confirmation Reason')
         ->assertDontSee('Confirm Environment Configuration')
         ->assertDontSee('Environment configuration confirmed')
@@ -159,9 +161,9 @@ it('lets an administrator record a numeric measurement', function () {
     environmentUiArrange();
     actingAsRole(ApplicationRoleName::Administrator);
 
-    environmentUiSave(1, '23.50')
+    environmentUiGlobalSave(1, '23.50')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(environmentUiValue(1))->toMatchArray([
         'calibration_id' => 5,
@@ -176,9 +178,34 @@ it('lets an engineer record a numeric measurement', function () {
     environmentUiArrange();
     actingAsRole(ApplicationRoleName::Engineer);
 
-    environmentUiSave(2, '48.25')->assertHasNoErrors();
+    environmentUiGlobalSave(2, '48.25')->assertHasNoErrors();
 
     expect(environmentUiValue(2)?->numeric_value)->toBe('48.25');
+});
+
+it('retains simultaneous decimal environment drafts across an unrelated rerender', function () {
+    environmentUiArrange();
+
+    $page = calibrationSessionPinningUiPage()
+        ->set('environmentInputs.1', '25.4')
+        ->set('environmentInputs.2', '64.5')
+        ->call('openAddStandardModal');
+
+    expect($page->get('environmentInputs.1'))->toBe('25.4')
+        ->and($page->get('environmentInputs.2'))->toBe('64.5')
+        ->and(environmentUiValue(1))->toBeNull()
+        ->and(environmentUiValue(2))->toBeNull();
+});
+
+it('requires Global Save for internal environment persistence', function () {
+    environmentUiArrange();
+
+    calibrationSessionPinningUiPage()
+        ->set('environmentInputs.1', '23.50')
+        ->call('saveEnvironmentMeasurement', 1)
+        ->assertHasErrors(['saveEnvironmentMeasurement' => 'Use Save Changes to persist internal calibration updates.']);
+
+    expect(DB::table('calibration_environment_value')->count())->toBe(0);
 });
 
 it('forbids a viewer from recording, resolving, or confirming environment', function () {
@@ -261,10 +288,10 @@ it('keeps cancelled sessions read-only for environment measurements', function (
 it('rejects an unknown parameter and a parameter outside the frozen snapshot', function () {
     environmentUiArrange();
 
-    environmentUiSave(99, '23')
-        ->assertHasErrors(['environmentInputs.99' => RecordCalibrationEnvironmentMeasurementException::unknownSessionParameter()->getMessage()]);
-    environmentUiSave(4, '101')
-        ->assertHasErrors(['environmentInputs.4' => RecordCalibrationEnvironmentMeasurementException::unknownSessionParameter()->getMessage()]);
+    environmentUiGlobalSave(99, '23')
+        ->assertHasErrors('saveChanges');
+    environmentUiGlobalSave(4, '101')
+        ->assertHasErrors('saveChanges');
 
     expect(DB::table('calibration_environment_value')->count())->toBe(0)
         ->and(DB::table('environment_parameter')->where('parameter_id', 4)->value('parameter_code'))->toBe('pressure');
@@ -273,7 +300,7 @@ it('rejects an unknown parameter and a parameter outside the frozen snapshot', f
 it('accepts a numeric decimal and retains its precision', function () {
     environmentUiArrange();
 
-    environmentUiSave(1, '0.00010')->assertHasNoErrors();
+    environmentUiGlobalSave(1, '0.00010')->assertHasNoErrors();
 
     expect(environmentUiValue(1)?->numeric_value)->toBe('0.00010');
 });
@@ -281,8 +308,8 @@ it('accepts a numeric decimal and retains its precision', function () {
 it('rejects an invalid numeric measurement', function () {
     environmentUiArrange();
 
-    environmentUiSave(1, '25,5')
-        ->assertHasErrors(['environmentInputs.1' => RecordCalibrationEnvironmentMeasurementException::invalidNumericValue()->getMessage()])
+    environmentUiGlobalSave(1, '25,5')
+        ->assertHasErrors('saveChanges')
         ->assertDispatched('instruments-desk-notification');
 
     expect(DB::table('calibration_environment_value')->count())->toBe(0);
@@ -291,11 +318,11 @@ it('rejects an invalid numeric measurement', function () {
 it('accepts a text measurement and updates it later', function () {
     environmentUiArrange();
 
-    environmentUiSave(3, 'Stable')
+    environmentUiGlobalSave(3, 'Stable')
         ->assertHasNoErrors();
-    environmentUiSave(3, '  Lab note  ')
+    environmentUiGlobalSave(3, '  Lab note  ')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(environmentUiValue(3))->toMatchArray([
         'parameter_id' => 3,
@@ -309,9 +336,9 @@ it('clears a measurement when the value is empty', function () {
     environmentUiArrange();
     insertCalibrationSessionEnvironmentValue();
 
-    environmentUiSave(1, '')
+    environmentUiGlobalSave(1, '')
         ->assertHasNoErrors()
-        ->assertDispatched('instruments-desk-notification');
+        ->assertDispatched('instruments-desk-calibration-saved');
 
     expect(environmentUiValue(1))->toBeNull()
         ->and(DB::table('calibration')->where('calibration_id', 5)->value('session_status'))->toBe(Calibration::STATUS_IN_PROGRESS);
@@ -326,7 +353,7 @@ it('does not invent measurements or calculate sibling values', function () {
     expect(calibrationSessionPinningUiFingerprint())->toBe($before)
         ->and(DB::table('calibration_environment_value')->count())->toBe(0);
 
-    environmentUiSave(1, '23.5')->assertHasNoErrors();
+    environmentUiGlobalSave(1, '23.5')->assertHasNoErrors();
 
     expect(environmentUiValue(2))->toBeNull()
         ->and(environmentUiValue(3))->toBeNull()
@@ -342,7 +369,7 @@ it('allows measurements while the environment requirement is not configured', fu
         ->assertSee('Save')
         ->assertDontSee('skip');
 
-    environmentUiSave(1, '23.5')->assertHasNoErrors();
+    environmentUiGlobalSave(1, '23.5')->assertHasNoErrors();
 
     expect(DB::table('calibration_environment_value')->count())->toBe(1)
         ->and(DB::table('calibration_requirement_snapshot')
@@ -490,7 +517,7 @@ it('rejects a second confirmation and does not auto-confirm on measurement', fun
     environmentUiArrange();
     mapStartCalibrationHttpActor();
 
-    environmentUiSave(1, '23.5')->assertHasNoErrors();
+    environmentUiGlobalSave(1, '23.5')->assertHasNoErrors();
 
     expect(DB::table('calibration_requirement_snapshot')
         ->where('requirement_category', InstrumentTypeRequirement::CATEGORY_ENVIRONMENT)
@@ -514,6 +541,10 @@ it('rejects a second confirmation and does not auto-confirm on measurement', fun
 it('fails closed when http environment writes cannot use a postgresql write connection', function () {
     environmentUiArrange();
 
+    $page = Livewire::test('pages::calibrations.show', [
+        'calibration' => 5,
+    ])->set('environmentInputs.1', '23.5');
+
     app()->instance(RecordCalibrationSessionHttpConnection::class, new RecordCalibrationSessionHttpConnection(
         app(CalibrationSessionConnection::class),
         new Repository([
@@ -530,12 +561,8 @@ it('fails closed when http environment writes cannot use a postgresql write conn
         ]),
     ));
 
-    Livewire::test('pages::calibrations.show', [
-        'calibration' => 5,
-    ])
-        ->set('environmentInputs.1', '23.5')
-        ->call('saveEnvironmentMeasurement', 1)
-        ->assertHasErrors(['environmentInputs.1' => 'Recording this calibration session is not available in this environment.']);
+    $page->call('saveChanges')
+        ->assertHasErrors(['saveChanges' => 'The calibration changes could not be saved. Your pending changes were kept.']);
 
     expect(DB::table('calibration_environment_value')->count())->toBe(0)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
@@ -566,20 +593,12 @@ it('keeps pinning, result entry, standards, and activity available', function ()
     $cellKey = CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading');
     calibrationSessionPinningUiPage()
         ->set('resultInputs.'.$cellKey, '12.25')
-        ->call('saveTestResult', 8, 11, 'reading')
-        ->assertHasNoErrors();
-
-    calibrationSessionPinningUiPage()
-        ->set('usageStandardId', '5')
-        ->call('addStandardUsage')
-        ->assertHasNoErrors();
-
-    calibrationSessionPinningUiPage()
+        ->set('draftStandardIds', ['5'])
         ->set('selectedActivityIds', ['10'])
-        ->call('saveActivities')
+        ->call('saveChanges')
         ->assertHasNoErrors();
 
-    environmentUiSave(1, '23.5')->assertHasNoErrors();
+    environmentUiGlobalSave(1, '23.5')->assertHasNoErrors();
 
     expect(DB::table('calibration_standard_usage')->count())->toBe(1)
         ->and(DB::table('calibration_activity')->count())->toBe(1)

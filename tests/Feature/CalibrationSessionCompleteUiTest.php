@@ -674,6 +674,98 @@ it('requires an activity row before completing a ready session', function () {
         ->and(DB::table('calibration_activity')->count())->toBe(0);
 });
 
+it('allows partial Global Save without standards, activity, or environment values', function () {
+    completeUiArrange();
+    applyCalibrationSessionFrozenLocation();
+
+    $page = completeUiSaveBaseline();
+
+    expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
+        ->and(DB::table('calibration_standard_usage')->count())->toBe(0)
+        ->and(DB::table('calibration_activity')->count())->toBe(0)
+        ->and(DB::table('calibration_environment_value')->count())->toBe(0);
+
+    $page->call('completeSession')
+        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::missingRequiredStandards()->getMessage()]);
+
+    expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS);
+});
+
+it('allows partial Global Save with Temperature while Relative Humidity is missing', function () {
+    completeUiArrange(true);
+    DB::table('calibration_environment_value')
+        ->where('parameter_id', 2)
+        ->delete();
+    completeUiSaveBaseline();
+
+    calibrationSessionPinningUiPage()
+        ->set('environmentInputs.1', '24.00')
+        ->call('saveChanges')
+        ->assertHasNoErrors();
+
+    expect(DB::table('calibration_environment_value')->where('parameter_id', 1)->value('numeric_value'))->toBe('24.00')
+        ->and(DB::table('calibration_environment_value')->where('parameter_id', 2)->exists())->toBeFalse();
+
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
+        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::incompleteEnvironment()->getMessage()]);
+
+    expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS);
+});
+
+it('allows partial Global Save with Relative Humidity while Temperature is missing', function () {
+    completeUiArrange(true);
+    DB::table('calibration_environment_value')
+        ->where('parameter_id', 1)
+        ->delete();
+    completeUiSaveBaseline();
+
+    calibrationSessionPinningUiPage()
+        ->set('environmentInputs.2', '56.00')
+        ->call('saveChanges')
+        ->assertHasNoErrors();
+
+    expect(DB::table('calibration_environment_value')->where('parameter_id', 1)->exists())->toBeFalse()
+        ->and(DB::table('calibration_environment_value')->where('parameter_id', 2)->value('numeric_value'))->toBe('56.00');
+
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
+        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::incompleteEnvironment()->getMessage()]);
+
+    expect(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS);
+});
+
+it('clears one environment value without changing its sibling', function () {
+    completeUiArrange(true);
+    completeUiSaveBaseline();
+
+    calibrationSessionPinningUiPage()
+        ->set('environmentInputs.1', '')
+        ->call('saveChanges')
+        ->assertHasNoErrors();
+
+    expect(DB::table('calibration_environment_value')->where('parameter_id', 1)->exists())->toBeFalse()
+        ->and(DB::table('calibration_environment_value')->where('parameter_id', 2)->value('numeric_value'))->toBe('55');
+
+    calibrationSessionPinningUiPage()
+        ->call('completeSession')
+        ->assertHasErrors(['completeSession' => CompleteCalibrationSessionException::incompleteEnvironment()->getMessage()]);
+});
+
+it('rejects malformed environment input without changing persisted measurements', function () {
+    completeUiArrange(true);
+    completeUiSaveBaseline();
+
+    calibrationSessionPinningUiPage()
+        ->set('environmentInputs.1', '25,5')
+        ->call('saveChanges')
+        ->assertHasErrors(['saveChanges' => 'The calibration changes could not be saved. Your pending changes were kept.']);
+
+    expect(DB::table('calibration_environment_value')->where('parameter_id', 1)->value('numeric_value'))->toBe('23.5')
+        ->and(DB::table('calibration_environment_value')->where('parameter_id', 2)->value('numeric_value'))->toBe('55')
+        ->and(completeUiRow()->session_status)->toBe(Calibration::STATUS_IN_PROGRESS);
+});
+
 it('completes a ready session without environment configuration confirmation', function () {
     completeUiArrange(true);
     completeUiSaveBaseline();

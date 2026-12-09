@@ -208,7 +208,13 @@ it('dispatches standard creation confirmation after validation', function () {
         ->set('newTypeSpecification', 'Standard PD')
         ->set('newSerialNumber', 'ET4276')
         ->call('prepareNewStandardCreation')
+        ->assertSet('addingStandard', true)
+        ->assertSet('newInstrumentName', 'Pressure Drop Standard')
+        ->assertSet('newTypeSpecification', 'Standard PD')
+        ->assertSet('newSerialNumber', 'ET4276')
         ->assertDispatched('instruments-desk-confirm-new-standard-creation');
+
+    $this->assertDatabaseCount('standard_master', 0);
 });
 
 it('creates a standard with optional fields left blank', function () {
@@ -278,16 +284,75 @@ it('assigns multiple standards and reorders them', function () {
     $component->call('selectCandidate', 10)->call('assignStandard');
     $component->call('selectCandidate', 11)->call('assignStandard');
 
+    $component
+        ->assertSee('data-standard-assignment-sort-list', false)
+        ->assertSee('data-standard-assignment-sort-item', false)
+        ->assertSee('Drag standards to reorder them.');
+
     $secondId = (int) DB::table('instrument_type_standard_assignment')
         ->where('standard_id', 11)
         ->value('instrument_type_standard_assignment_id');
 
     $component
         ->call('moveAssignment', $secondId, -1)
-        ->assertSee('Standard order updated.');
+        ->assertDispatched('instruments-desk-notification')
+        ->assertDontSee('Standard order updated.');
 
     expect(DB::table('instrument_type_standard_assignment')->orderBy('assignment_order')->pluck('standard_id')->all())
         ->toBe([11, 10]);
+});
+
+it('persists a complete drag order and rejects stale or duplicate orders', function () {
+    createInstrumentDetailTestTables();
+    insertInstrumentDetailSubject();
+    insertStandardMaster(10, 'STD-0010', 'Standard A', null, 'A-1');
+    insertStandardMaster(11, 'STD-0011', 'Standard B', null, 'B-1');
+
+    $component = Livewire::test('pages::instruments.standards', [
+        'instrument' => 3,
+        'instrumentType' => 31,
+    ]);
+
+    $component->call('selectCandidate', 10)->call('assignStandard');
+    $component->call('selectCandidate', 11)->call('assignStandard');
+
+    $ids = DB::table('instrument_type_standard_assignment')
+        ->where('instrument_type_id', 31)
+        ->orderBy('assignment_order')
+        ->pluck('instrument_type_standard_assignment_id')
+        ->map(fn (mixed $id): int => (int) $id)
+        ->all();
+
+    $component
+        ->call('reorderStandardAssignments', $ids, $ids)
+        ->assertNotDispatched('instruments-desk-notification');
+
+    $component
+        ->call('reorderStandardAssignments', [$ids[1], $ids[0]], $ids)
+        ->assertHasNoErrors()
+        ->assertDispatched('instruments-desk-notification')
+        ->assertDontSee('Standard order updated.');
+
+    expect(DB::table('instrument_type_standard_assignment')
+        ->orderBy('assignment_order')
+        ->pluck('standard_id')
+        ->all())->toBe([11, 10]);
+
+    $component
+        ->call('reorderStandardAssignments', $ids, $ids)
+        ->assertHasErrors('standardOrder')
+        ->assertDispatched('instruments-desk-notification');
+
+    $current = [$ids[1], $ids[0]];
+
+    $component
+        ->call('reorderStandardAssignments', [$current[0], $current[0]], $current)
+        ->assertHasErrors('standardOrder');
+
+    expect(DB::table('instrument_type_standard_assignment')
+        ->orderBy('assignment_order')
+        ->pluck('standard_id')
+        ->all())->toBe([11, 10]);
 });
 
 it('removes an assignment only after confirmation and leaves the master standard', function () {

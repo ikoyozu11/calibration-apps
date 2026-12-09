@@ -488,9 +488,9 @@ new class extends Component
                                         @if ($user->account_status === 'Active' && (int) $user->id === (int) auth()->id())
                                         <button type="button" class="management-action management-action-neutral shrink-0 cursor-not-allowed opacity-60" disabled aria-disabled="true" title="You cannot deactivate your own account">
                                         @elseif ($user->account_status === 'Active')
-                                        <button type="button" data-user-status data-user-action="deactivate" data-user-id="{{ $user->id }}" data-user-name="{{ $user->name }}" class="management-action management-action-neutral shrink-0">
+                                        <button type="button" data-user-status data-user-action="deactivate" data-user-id="{{ $user->id }}" data-user-name="{{ $user->name }}" data-user-username="{{ $user->username ?? 'Unavailable' }}" class="management-action management-action-neutral shrink-0">
                                         @else
-                                        <button type="button" data-user-status data-user-action="activate" data-user-id="{{ $user->id }}" data-user-name="{{ $user->name }}" class="management-action management-action-neutral shrink-0">
+                                        <button type="button" data-user-status data-user-action="activate" data-user-id="{{ $user->id }}" data-user-name="{{ $user->name }}" data-user-username="{{ $user->username ?? 'Unavailable' }}" class="management-action management-action-neutral shrink-0">
                                         @endif
                                             <svg aria-hidden="true" class="size-4" viewBox="0 0 20 20" fill="currentColor">
                                                 @if ($user->account_status === 'Active')

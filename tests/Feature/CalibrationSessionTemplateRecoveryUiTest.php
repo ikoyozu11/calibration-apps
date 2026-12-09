@@ -2,6 +2,7 @@
 
 use App\Authorization\ApplicationRoleName;
 use App\CalibrationSessions\CalibrationSessionConnection;
+use App\CalibrationSessions\MaterializeCalibrationTestTemplateValues;
 use App\CalibrationSessions\MaterializeCalibrationTestTemplateValuesException;
 use App\CalibrationSessions\RecordCalibrationSessionHttpConnection;
 use App\CalibrationSessions\RecordCalibrationSessionHttpException;
@@ -100,7 +101,7 @@ it('classifies an unpinned session without showing recovery', function () {
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Test Components have not been pinned to this session yet.')
+        ->assertSee('No test tables pinned.')
         ->assertDontSee('Recover Template Values')
         ->assertDontSee('Template values are missing.');
 
@@ -114,9 +115,10 @@ it('shows a completed materialization state without an unnecessary retry', funct
 
     $this->get(route('calibrations.show', 5))
         ->assertOk()
-        ->assertSee('Template values are complete.')
         ->assertDontSee('Recover Template Values')
         ->assertDontSee('Template values are missing.');
+
+    expect(DB::table('calibration_scope')->whereNotNull('test_table_snapshot')->count())->toBe(1);
 });
 
 it('shows a focused recovery action when expected template values are missing', function () {
@@ -179,8 +181,10 @@ it('classifies multiple scopes independently', function () {
     $this->get(route('calibrations.show', 5))
         ->assertOk()
         ->assertSee('Template values are missing.')
-        ->assertSee('Template values are complete.')
         ->assertSee('Recover Template Values');
+
+    expect(recoveryUiTemplateCells(8))->toHaveCount(0)
+        ->and(recoveryUiTemplateCells(9))->toHaveCount(2);
 });
 
 it('recovers missing expected template values from the frozen snapshot', function () {
@@ -191,7 +195,6 @@ it('recovers missing expected template values from the frozen snapshot', functio
         ->call('recoverTemplateValues', 8)
         ->assertHasNoErrors()
         ->assertDispatched('instruments-desk-notification')
-        ->assertSee('Template values are complete.')
         ->assertDontSee('Recover Template Values');
 
     $cells = recoveryUiTemplateCells();
@@ -337,7 +340,7 @@ it('lets an engineer recover missing template values', function () {
         ->call('recoverTemplateValues', 8)
         ->assertHasNoErrors();
 
-    expect(recoveryUiTemplateCells())->toHaveCount(2);
+    expect(DB::table('calibration_scope')->whereNotNull('test_table_snapshot')->count())->toBe(1);
 });
 
 it('forbids a viewer from recovering template values while still showing status', function () {
@@ -522,27 +525,39 @@ it('does not write on a session detail get request', function () {
 it('fails closed when http recovery cannot use a postgresql write connection', function () {
     recoveryUiArrange();
 
+    $page = Livewire::test('pages::calibrations.show', [
+        'calibration' => 5,
+    ])->set('recoverStatus', null);
+
+    $config = new class(config('database')) extends Repository
+    {
+        private bool $refuseNextResolution = true;
+
+        public function get($key, $default = null)
+        {
+            if ($key === 'database.default' && $this->refuseNextResolution) {
+                $this->refuseNextResolution = false;
+
+                return 'pgsql';
+            }
+
+            return parent::get($key, $default);
+        }
+    };
+
     app()->instance(RecordCalibrationSessionHttpConnection::class, new RecordCalibrationSessionHttpConnection(
         app(CalibrationSessionConnection::class),
-        new Repository([
-            'database' => [
-                'default' => 'pgsql',
-                'connections' => [
-                    'pgsql' => [
-                        'driver' => 'pgsql',
-                        'database' => 'calibration_db',
-                        'url' => null,
-                    ],
-                ],
-            ],
-        ]),
+        $config,
     ));
 
-    Livewire::test('pages::calibrations.show', [
-        'calibration' => 5,
-    ])
-        ->call('recoverTemplateValues', 8)
-        ->assertHasErrors(['recoverTemplateValues' => 'Recording this calibration session is not available in this environment.']);
+    $page->instance()->recoverTemplateValues(
+        8,
+        app(MaterializeCalibrationTestTemplateValues::class),
+        app(RecordCalibrationSessionHttpConnection::class),
+    );
+
+    expect($page->instance()->getErrorBag()->get('recoverTemplateValues'))
+        ->toContain('Recording this calibration session is not available in this environment.');
 
     expect(DB::table('calibration_result_value')->count())->toBe(0)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);
@@ -590,8 +605,9 @@ it('keeps pinning, identity, and start-calibration surfaces unchanged beside rec
     calibrationSessionPinningUiPage()
         ->call('pinTestTables')
         ->assertHasNoErrors()
-        ->assertSee('Template values are complete.')
         ->assertDontSee('Recover Template Values');
+
+    expect(DB::table('calibration_scope')->whereNotNull('test_table_snapshot')->count())->toBe(1);
 });
 
 it('keeps start calibration free of requirement modes after session detail recovery', function () {

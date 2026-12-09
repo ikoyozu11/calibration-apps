@@ -2,6 +2,7 @@
 
 use App\CalibrationSessions\CalibrationSessionConnectionException;
 use App\CalibrationSessions\CompleteCalibrationSession;
+use App\CalibrationSessions\CompleteCalibrationSessionException;
 use App\CalibrationSessions\RecordExternalCalibrationVendor;
 use App\CalibrationSessions\RecordExternalCalibrationVendorException;
 use App\CalibrationSessions\StoreExternalCalibrationDocument;
@@ -76,6 +77,7 @@ function externalVendorConnection(): Connection
             snapshot_detail_location_code TEXT NULL,
             snapshot_detail_location_name TEXT NULL,
             external_vendor_name VARCHAR(255) NULL,
+            resume TEXT NULL,
             created_at TEXT NULL,
             updated_at TEXT NULL
         )
@@ -387,18 +389,23 @@ it('keeps the vendor snapshot when a pdf is replaced', function () {
         ->and($documents[1]->original_filename)->toBe('second.pdf');
 });
 
-it('lets complete succeed with a null vendor and preserves a recorded vendor', function () {
+it('rejects completion without a vendor and preserves a recorded vendor', function () {
     $connection = externalVendorConnection();
     seedExternalVendorCalibration($connection);
     seedExternalVendorDocument($connection);
 
-    app(CompleteCalibrationSession::class)->complete(40, '2026-10-22', '2027-10-22', $connection);
+    expect(fn () => app(CompleteCalibrationSession::class)->complete(40, '2026-10-22', '2027-10-22', $connection))
+        ->toThrow(CompleteCalibrationSessionException::class, 'A meaningful external calibration vendor is required before complete.');
+
     expect(externalVendorRow($connection)->external_vendor_name)->toBeNull()
-        ->and(externalVendorRow($connection)->session_status)->toBe(Calibration::STATUS_COMPLETED)
+        ->and(externalVendorRow($connection)->session_status)->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and(externalVendorRow($connection)->certificate_number)->toBeNull();
 
     $second = externalVendorConnection();
-    seedExternalVendorCalibration($second, ['external_vendor_name' => 'Acme Labs']);
+    seedExternalVendorCalibration($second, [
+        'external_vendor_name' => 'Acme Labs',
+        'resume' => 'External calibration completed by Acme Labs.',
+    ]);
     seedExternalVendorDocument($second);
     app(CompleteCalibrationSession::class)->complete(40, '2026-10-22', '2027-10-22', $second);
 

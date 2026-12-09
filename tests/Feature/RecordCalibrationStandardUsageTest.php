@@ -732,6 +732,36 @@ it('syncs the same ids twice without duplicating rows', function () {
         ->and($connection->table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([5, 6]);
 });
 
+it('applies a reordered sync without replacing usage rows or snapshots', function () {
+    $connection = recordStandardUsageConnection();
+    recordStandardUsageSeed($connection);
+
+    recordStandardUsageService()->sync(40, [5, 6], $connection);
+    $first = (array) recordStandardUsageUsage($connection, 1);
+    $second = (array) recordStandardUsageUsage($connection, 2);
+
+    recordStandardUsageService()->sync(40, [6, 5], $connection);
+
+    expect($connection->table('calibration_standard_usage')
+        ->orderBy('usage_order')
+        ->pluck('standard_id')
+        ->all())->toBe([6, 5])
+        ->and(recordStandardUsageUsage($connection, 1))->toMatchArray([
+            'calibration_standard_usage_id' => $first['calibration_standard_usage_id'],
+            'standard_id' => $first['standard_id'],
+            'usage_order' => 2,
+            'snapshot_standard_code' => $first['snapshot_standard_code'],
+            'snapshot_instrument_name' => $first['snapshot_instrument_name'],
+        ])
+        ->and(recordStandardUsageUsage($connection, 2))->toMatchArray([
+            'calibration_standard_usage_id' => $second['calibration_standard_usage_id'],
+            'standard_id' => $second['standard_id'],
+            'usage_order' => 1,
+            'snapshot_standard_code' => $second['snapshot_standard_code'],
+            'snapshot_instrument_name' => $second['snapshot_instrument_name'],
+        ]);
+});
+
 it('removes catalog usage rows that are omitted from a later sync', function () {
     $connection = recordStandardUsageConnection();
     recordStandardUsageSeed($connection);

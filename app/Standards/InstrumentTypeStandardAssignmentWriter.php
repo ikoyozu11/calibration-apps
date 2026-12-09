@@ -132,7 +132,7 @@ class InstrumentTypeStandardAssignmentWriter
         }
     }
 
-    public function move(InstrumentType $instrumentType, int $assignmentId, int $direction): void
+    public function move(InstrumentType $instrumentType, int $assignmentId, int $direction): bool
     {
         if ($direction !== -1 && $direction !== 1) {
             throw new InstrumentTypeStandardAssignmentException('The standard order could not be updated. Refresh the page and try again.');
@@ -141,7 +141,7 @@ class InstrumentTypeStandardAssignmentWriter
         $connection = $this->connection();
 
         try {
-            $connection->transaction(function () use ($connection, $instrumentType, $assignmentId, $direction): void {
+            return $connection->transaction(function () use ($connection, $instrumentType, $assignmentId, $direction): bool {
                 $this->lockType($connection, $instrumentType);
                 $ids = $this->orderedIds($connection, $instrumentType);
                 $index = array_search($assignmentId, $ids, true);
@@ -153,18 +153,64 @@ class InstrumentTypeStandardAssignmentWriter
                 $swapWith = $index + $direction;
 
                 if ($swapWith < 0 || $swapWith >= count($ids)) {
-                    return;
+                    return false;
                 }
 
                 $ids[$index] = $ids[$swapWith];
                 $ids[$swapWith] = $assignmentId;
                 $this->writeOrder($connection, $instrumentType, array_values($ids));
+
+                return true;
             });
         } catch (InstrumentTypeStandardAssignmentException $exception) {
             throw $exception;
         } catch (QueryException $exception) {
             throw new InstrumentTypeStandardAssignmentException(
                 InstrumentTypeStandardAssignmentConstraintMessage::fromDatabaseMessage($exception->getMessage()),
+            );
+        }
+    }
+
+    /**
+     * Persist a complete assignment order while rejecting stale client state.
+     *
+     * @param  list<int|string>  $expectedIds
+     * @param  list<int|string>  $orderedIds
+     */
+    public function reorder(InstrumentType $instrumentType, array $expectedIds, array $orderedIds): bool
+    {
+        $expected = $this->normalizeOrderIds($expectedIds);
+        $ordered = $this->normalizeOrderIds($orderedIds);
+        $connection = $this->connection();
+
+        try {
+            return $connection->transaction(function () use ($connection, $instrumentType, $expected, $ordered): bool {
+                $this->lockType($connection, $instrumentType);
+                $current = $this->orderedIds($connection, $instrumentType);
+
+                if ($current !== $expected) {
+                    throw new InstrumentTypeStandardAssignmentException(
+                        'The standard order is no longer current. Refresh the page and try again.',
+                        'standardOrder',
+                    );
+                }
+
+                $this->assertCompleteOrder($current, $ordered);
+
+                if ($current === $ordered) {
+                    return false;
+                }
+
+                $this->writeOrder($connection, $instrumentType, $ordered);
+
+                return true;
+            });
+        } catch (InstrumentTypeStandardAssignmentException $exception) {
+            throw $exception;
+        } catch (QueryException $exception) {
+            throw new InstrumentTypeStandardAssignmentException(
+                InstrumentTypeStandardAssignmentConstraintMessage::fromDatabaseMessage($exception->getMessage()),
+                'standardOrder',
             );
         }
     }
@@ -225,15 +271,12 @@ class InstrumentTypeStandardAssignmentWriter
             ->get()
             ->keyBy('instrument_type_standard_assignment_id');
 
-        if (count($orderedIds) !== $assignments->count()) {
-            throw new InstrumentTypeStandardAssignmentException('The standard order could not be updated. Refresh the page and try again.');
-        }
-
-        foreach ($orderedIds as $id) {
-            if (! $assignments->has($id)) {
-                throw new InstrumentTypeStandardAssignmentException('This standard assignment could not be found.');
-            }
-        }
+        $this->assertCompleteOrder(
+            $assignments->pluck('instrument_type_standard_assignment_id')
+                ->map(fn (mixed $id): int => (int) $id)
+                ->all(),
+            $orderedIds,
+        );
 
         $offset = 10000;
 
@@ -269,6 +312,58 @@ class InstrumentTypeStandardAssignmentWriter
             ->where('instrument_type_id', $instrumentType->instrument_type_id)
             ->lockForUpdate()
             ->get();
+    }
+
+    /**
+     * @param  list<int|string>  $ids
+     * @return list<int>
+     */
+    private function normalizeOrderIds(array $ids): array
+    {
+        $normalized = [];
+
+        foreach ($ids as $id) {
+            if (is_int($id)) {
+                $value = $id;
+            } elseif (is_string($id) && preg_match('/^[1-9][0-9]*$/D', $id) === 1) {
+                $value = (int) $id;
+            } else {
+                throw new InstrumentTypeStandardAssignmentException(
+                    'The standard order is invalid. Refresh the page and try again.',
+                    'standardOrder',
+                );
+            }
+
+            if ($value < 1) {
+                throw new InstrumentTypeStandardAssignmentException(
+                    'The standard order is invalid. Refresh the page and try again.',
+                    'standardOrder',
+                );
+            }
+
+            $normalized[] = $value;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @param  list<int>  $current
+     * @param  list<int>  $submitted
+     */
+    private function assertCompleteOrder(array $current, array $submitted): void
+    {
+        if (
+            count($submitted) !== count($current)
+            || count(array_unique($submitted)) !== count($submitted)
+            || array_diff($submitted, $current) !== []
+            || array_diff($current, $submitted) !== []
+        ) {
+            throw new InstrumentTypeStandardAssignmentException(
+                'The standard order is no longer current. Refresh the page and try again.',
+                'standardOrder',
+            );
+        }
     }
 
     private function lockedAssignment(Connection $connection, InstrumentType $instrumentType, int $assignmentId): InstrumentTypeStandardAssignment

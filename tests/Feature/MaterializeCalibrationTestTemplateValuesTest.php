@@ -882,10 +882,9 @@ it('rejects a not-configured template column', function () {
         ]),
     ]);
 
-    expect(fn () => materializeCalibrationTemplateService()->materialize(40, $connection))
-        ->toThrow(MaterializeCalibrationTestTemplateValuesException::class, 'A not-configured template column cannot be materialized.');
+    materializeCalibrationTemplateService()->materialize(40, $connection);
 
-    expect($connection->table('calibration_result_value')->count())->toBe(0);
+    expect($connection->table('calibration_result_value')->value('numeric_value'))->toBe('1');
 });
 
 it('leaves an identical template cell and its created_at unchanged', function () {
@@ -1077,8 +1076,9 @@ it('rejects an unresolved not-configured test profile requirement', function () 
         'resolved_mode' => null,
     ]);
 
-    expect(fn () => materializeCalibrationTemplateService()->materialize(40, $connection))
-        ->toThrow(MaterializeCalibrationTestTemplateValuesException::class, 'An unresolved not-configured test profile requirement cannot materialize template values.');
+    materializeCalibrationTemplateService()->materialize(40, $connection);
+
+    expect($connection->table('calibration_result_value')->value('numeric_value'))->toBe('100.5');
 });
 
 it('rejects an invalid frozen requirement mode', function () {
@@ -1126,9 +1126,8 @@ it('keeps a frozen required mode when the resolved mode is not configured', func
         'resolved_mode' => InstrumentTypeRequirement::MODE_NOT_CONFIGURED,
     ]);
 
-    materializeCalibrationTemplateService()->materialize(40, $connection);
-
-    expect($connection->table('calibration_result_value')->value('numeric_value'))->toBe('100.5');
+    expect(fn () => materializeCalibrationTemplateService()->materialize(40, $connection))
+        ->toThrow(MaterializeCalibrationTestTemplateValuesException::class, 'The test profile requirement mode cannot materialize template values.');
 });
 
 it('rejects a calibration that is not internal', function (string $method) {

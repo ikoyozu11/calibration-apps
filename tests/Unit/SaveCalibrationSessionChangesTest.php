@@ -26,7 +26,7 @@ it('normalizes ordinary pending state without losing meaningful values', functio
             '2' => '63.0',
         ],
         'activities' => [2, 5],
-        'standards' => [3, 9],
+        'standards' => [9, 3, 9],
         'results' => [
             's1p1caverage' => '10.00',
             's1p2creading' => null,
@@ -66,12 +66,21 @@ it('detects a meaningful edit and clears the dirty state when reverted', functio
         ->and(SaveCalibrationSessionChanges::hasStateChanges($baseline, $baseline))->toBeFalse();
 });
 
-it('treats preloaded persisted standards as clean regardless of input scalar types', function () {
+it('treats preloaded persisted standards as clean when sequence is unchanged', function () {
     expect(SaveCalibrationSessionChanges::hasStateChanges([
         'standards' => ['3', '9'],
     ], [
-        'standards' => [9, 3],
+        'standards' => [3, 9],
     ]))->toBeFalse();
+});
+
+it('treats a standards reorder as dirty and clears it when reverted', function () {
+    $baseline = ['standards' => [3, 9]];
+
+    expect(SaveCalibrationSessionChanges::hasStateChanges([
+        'standards' => [9, 3],
+    ], $baseline))->toBeTrue()
+        ->and(SaveCalibrationSessionChanges::hasStateChanges($baseline, $baseline))->toBeFalse();
 });
 
 it('keeps an unchanged initial form clean across empty values and preloaded standards', function () {
@@ -84,7 +93,7 @@ it('keeps an unchanged initial form clean across empty values and preloaded stan
         'resume' => '',
     ], [
         'environment' => ['1' => null, '2' => null],
-        'standards' => [6, 5],
+        'standards' => [5, 6],
         'results' => [],
         'resume' => null,
     ]))->toBeFalse();

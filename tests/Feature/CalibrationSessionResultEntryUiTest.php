@@ -313,6 +313,18 @@ it('saves engineer and calculated columns without evaluating formulas', function
         ->and(DB::table('calibration_result_value')->where('value_source', 'calculated')->count())->toBe(1);
 });
 
+it('retains a staged result draft across an unrelated rerender', function () {
+    entryUiArrange();
+
+    $key = CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading');
+    $page = calibrationSessionPinningUiPage()
+        ->set('resultInputs.'.$key, '12.25')
+        ->call('openAddStandardModal');
+
+    expect($page->get('resultInputs.'.$key))->toBe('12.25')
+        ->and(entryUiCell('reading'))->toBeNull();
+});
+
 it('calculates and persists configured standard-minus-reading correction', function () {
     entryUiArrange();
 
@@ -351,7 +363,7 @@ it('saves numeric text and duration values and can update them', function () {
 
     entryUiSave('reading', '12.25')->assertHasNoErrors();
     entryUiSave('note', 'stable')->assertHasNoErrors();
-    entryUiSave('elapsed', '00:01:30')->assertHasNoErrors();
+    entryUiSave('elapsed', '90')->assertHasNoErrors();
 
     expect(entryUiCell('reading')?->numeric_value)->toBe('12.25')
         ->and(entryUiCell('note')?->text_value)->toBe('stable')
@@ -454,6 +466,10 @@ it('does not write on a session detail get request', function () {
 it('fails closed when http record cannot use a postgresql write connection', function () {
     entryUiArrange();
 
+    $key = CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading');
+    $page = calibrationSessionPinningUiPage()
+        ->set('resultInputs', [$key => '1']);
+
     app()->instance(RecordCalibrationSessionHttpConnection::class, new RecordCalibrationSessionHttpConnection(
         app(CalibrationSessionConnection::class),
         new Repository([
@@ -470,14 +486,9 @@ it('fails closed when http record cannot use a postgresql write connection', fun
         ]),
     ));
 
-    $key = CalibrationSessionDetailPresenter::resultCellKey(8, 11, 'reading');
-
-    Livewire::test('pages::calibrations.show', [
-        'calibration' => 5,
-    ])
-        ->set('resultInputs', [$key => '1'])
-        ->call('saveTestResult', 8, 11, 'reading')
-        ->assertHasErrors(['resultInputs.'.$key => 'Recording this calibration session is not available in this environment.']);
+    $page
+        ->call('saveChanges')
+        ->assertHasErrors(['saveChanges' => 'The calibration changes could not be saved. Your pending changes were kept.']);
 
     expect(DB::table('calibration_result_value')->count())->toBe(0)
         ->and(TestRefusingPostgresConnector::$connectCalls)->toBe(0);

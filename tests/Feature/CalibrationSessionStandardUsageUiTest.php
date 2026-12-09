@@ -721,13 +721,50 @@ it('adds selected master standards locally and persists them through Save Change
         ->and(DB::table('instrument_type_standard_assignment')->where('standard_id', 7)->count())->toBe(0);
 });
 
-it('ignores duplicate draft selections when saving', function () {
+it('rejects duplicate draft selections when saving', function () {
     usageUiArrange();
 
-    usageUiSave([5, 5, 6])->assertHasNoErrors();
+    usageUiSave([5, 5, 6])->assertHasErrors('saveChanges');
 
-    expect(DB::table('calibration_standard_usage')->count())->toBe(2)
-        ->and(DB::table('calibration_standard_usage')->orderBy('usage_order')->pluck('standard_id')->all())->toBe([5, 6]);
+    expect(DB::table('calibration_standard_usage')->count())->toBe(0);
+});
+
+it('stages a standards reorder and persists it only through Global Save', function () {
+    usageUiArrange();
+
+    $page = calibrationSessionPinningUiPage()
+        ->set('draftStandardIds', ['5', '6'])
+        ->assertSee('data-session-standard-sort-list', false)
+        ->assertSee('data-session-standard-sort-item', false)
+        ->call('reorderDraftStandards', [6, 5], [5, 6])
+        ->assertHasNoErrors()
+        ->assertNotDispatched('instruments-desk-notification')
+        ->assertSet('draftStandardIds', ['6', '5'])
+        ->assertSet('hasUnsavedChanges', true);
+
+    expect(DB::table('calibration_standard_usage')->count())->toBe(0);
+
+    $page->call('saveChanges')->assertHasNoErrors();
+
+    expect(DB::table('calibration_standard_usage')
+        ->orderBy('usage_order')
+        ->pluck('standard_id')
+        ->all())->toBe([6, 5]);
+});
+
+it('clears reorder-only dirty state when the draft returns to its baseline sequence', function () {
+    usageUiArrange();
+
+    calibrationSessionPinningUiPage()
+        ->set('draftStandardIds', ['5', '6'])
+        ->call('saveChanges')
+        ->assertHasNoErrors()
+        ->set('draftStandardIds', ['5', '6'])
+        ->call('reorderDraftStandards', [6, 5], [5, 6])
+        ->assertSet('hasUnsavedChanges', true)
+        ->call('reorderDraftStandards', [5, 6], [6, 5])
+        ->assertHasNoErrors()
+        ->assertSet('hasUnsavedChanges', false);
 });
 
 it('removes a standard from pending state without persisting immediately', function () {

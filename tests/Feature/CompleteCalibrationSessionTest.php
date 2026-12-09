@@ -622,7 +622,7 @@ it('requires an external vendor and resume before completion', function (string 
     'resume' => ['resume', 'A meaningful external calibration resume is required before complete.'],
 ]);
 
-it('completes an internal session when every category is optional and nothing is pinned', function () {
+it('completes an internal session when optional categories have valid evidence and no test tables are pinned', function () {
     $connection = sessionCompleteConnection();
     seedSessionCompleteInternal($connection);
     $before = (array) $connection->table('calibration')->where('calibration_id', 40)->first();
@@ -754,6 +754,26 @@ it('rejects required standards when no rows exist', function () {
 
     expect($connection->table('calibration')->where('calibration_id', 40)->value('session_status'))->toBe(Calibration::STATUS_IN_PROGRESS)
         ->and($connection->table('calibration_standard_usage')->count())->toBe(0);
+});
+
+it('rejects internal completion when standards and activity are empty despite legacy modes', function () {
+    $connection = sessionCompleteConnection();
+    seedSessionCompleteInternal($connection, [
+        'standards' => ['frozen' => 'not_configured', 'resolved' => 'optional'],
+        'activity' => ['frozen' => 'not_configured', 'resolved' => null],
+        'environment' => 'optional',
+        'test_profile' => 'optional',
+    ]);
+    $connection->table('calibration_standard_usage')->delete();
+    $connection->table('calibration_activity')->delete();
+
+    expect(fn () => sessionCompleteService()->complete(40, '2026-10-22', '2027-10-22', $connection))
+        ->toThrow(CompleteCalibrationSessionException::class, 'Required standards need at least one standard.');
+
+    expect($connection->table('calibration')->where('calibration_id', 40)->value('session_status'))->toBe(Calibration::STATUS_IN_PROGRESS)
+        ->and($connection->table('calibration_standard_usage')->count())->toBe(0)
+        ->and($connection->table('calibration_activity')->count())->toBe(0)
+        ->and($connection->table('certificate')->count())->toBe(0);
 });
 
 it('requires an activity row for internal completion', function (string|array $activityMode) {

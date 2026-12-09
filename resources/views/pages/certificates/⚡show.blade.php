@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -195,18 +196,25 @@ new class extends Component
                 ]);
             },
             'calibration.standardUsages' => function (HasMany $query): void {
+                $columns = [
+                    'calibration_standard_usage_id',
+                    'calibration_id',
+                    'standard_instrument_id',
+                    'usage_order',
+                    'usage_purpose',
+                    'remarks',
+                    'standard_range',
+                    'standard_unit',
+                    'created_at',
+                ];
+                $schema = Schema::connection($query->getModel()->getConnectionName() ?: config('database.default'));
+
+                if ($schema->hasColumn('calibration_standard_usage', 'snapshot_instrument_name')) {
+                    $columns[] = 'snapshot_instrument_name';
+                }
+
                 $query
-                    ->select([
-                        'calibration_standard_usage_id',
-                        'calibration_id',
-                        'standard_instrument_id',
-                        'usage_order',
-                        'usage_purpose',
-                        'remarks',
-                        'standard_range',
-                        'standard_unit',
-                        'created_at',
-                    ])
+                    ->select($columns)
                     ->orderBy('usage_order')
                     ->orderBy('calibration_standard_usage_id');
             },
@@ -427,7 +435,7 @@ new class extends Component
                                     {{ $standardUsage->usage_order }}
                                 </td>
                                 <td class="whitespace-nowrap px-4 py-3 font-medium">
-                                    {{ $standardUsage->instrument?->instrument_name ?? '—' }}
+                                    {{ $standardUsage->getAttribute('snapshot_instrument_name') ?? $standardUsage->instrument?->instrument_name ?? '—' }}
                                 </td>
                                 <td class="whitespace-nowrap px-4 py-3">{{ $standardUsage->usage_purpose ?? '—' }}</td>
                                 <td class="whitespace-nowrap px-4 py-3">{{ $standardUsage->standard_range ?? '—' }}</td>
